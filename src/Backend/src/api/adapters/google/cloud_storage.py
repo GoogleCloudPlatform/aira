@@ -51,6 +51,8 @@ class CloudStorage(ports.Storage):
         expected_prefix = f"gs://{expected_bucket}/"
         if (
             not expected_bucket
+            or "/" in expected_bucket
+            or "\\" in expected_bucket
             or not uri.startswith(expected_prefix)
             or "\\" in uri
             or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in uri)
@@ -78,16 +80,21 @@ class CloudStorage(ports.Storage):
             raise errors.InvalidField("audio")
 
         await asyncio.to_thread(
-            functools.partial(self._download_sync, uri, audio_temp)
+            functools.partial(
+                self._download_sync, expected_bucket, object_path, audio_temp
+            )
         )
         return audio_temp
 
-    def _download_sync(self, gcs_path: str, audio_temp: str) -> None:
+    def _download_sync(
+        self, bucket_name: str, object_path: str, audio_temp: str
+    ) -> None:
         """
-        Download audio from GCS.
+        Download object from the pinned GCS bucket without reparsing a URI string.
         """
+        blob = self.client.bucket(bucket_name).blob(object_path)
         with open(audio_temp, "wb") as file:
-            self.client.download_blob_to_file(gcs_path, file)
+            blob.download_to_file(file)
 
     async def upload_by_text(
         self, path: str, text: bytes, content_type: str | None = None

@@ -25,6 +25,12 @@ _ALLOWED_GCS_HOSTS: frozenset[str] = frozenset(
     {"storage.googleapis.com", "storage.cloud.google.com"}
 )
 _SAFE_BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]", re.ASCII)
+_ALLOWED_IMPORT_TYPES: frozenset[str] = frozenset(
+    item.value for item in helper_schemas.ImportType
+)
+_SAFE_IMPORT_BASENAME_RE = re.compile(
+    r"[0-9]{8}\|[A-Za-z0-9_-]{1,128}\.[Cc][Ss][Vv]", re.ASCII
+)
 _ENCODED_TRAVERSAL_RE = re.compile(r"%(?:2[ef]|5c|00)", re.IGNORECASE)
 _SAFE_EXP_TYPE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", re.ASCII)
 _CSV_FORMULA_START_CHARS: frozenset[str] = frozenset(
@@ -158,8 +164,8 @@ def validate_import_gcs_url(
         or object_path.startswith("/")
         or object_path.endswith("/")
         or "\\" in object_path
+        or any(ch in object_path for ch in ("?", "#", ";", "%"))
         or _has_control_chars(object_path)
-        or _ENCODED_TRAVERSAL_RE.search(object_path)
     ):
         raise errors.InvalidField("url")
 
@@ -174,17 +180,21 @@ def validate_import_gcs_url(
     ):
         raise errors.InvalidField("url")
 
-    if len(segments) < 2 or segments[0] != "import":
-        raise errors.InvalidField("url")
-
-    if expected_import_type is not None and (
-        len(segments) != 3 or segments[1] != expected_import_type.value
+    if (
+        len(segments) != 3
+        or segments[0] != "import"
+        or segments[1] not in _ALLOWED_IMPORT_TYPES
     ):
         raise errors.InvalidField("url")
 
-    basename = segments[-1]
+    if expected_import_type is not None and segments[1] != expected_import_type.value:
+        raise errors.InvalidField("url")
+
+    basename = segments[2]
     if "." not in basename or basename.rsplit(".", 1)[1].casefold() != "csv":
         raise errors.NotSupported()
+    if not _SAFE_IMPORT_BASENAME_RE.fullmatch(basename):
+        raise errors.InvalidField("url")
 
     return expected_bucket, object_path
 

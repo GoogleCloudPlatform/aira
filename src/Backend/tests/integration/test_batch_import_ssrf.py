@@ -183,6 +183,11 @@ def _stub_csv_download(mock_storage: MockStorage, csv_content: str) -> list[str]
         "https://storage.googleapis.com/test-bucket/import/USER/../../../victim-bucket/secret.csv",
         "https://storage.googleapis.com/test-bucket/import/USER/%2e%2e/%2e%2e/secret.csv",
         "https://storage.googleapis.com/test-bucket/import/USER/%252e%252e/secret.csv",
+        "gs://test-bucket/import/USER/%25252e%25252e%25252fsecret.csv",
+        "gs://test-bucket/import/USER/20261122%7Cfoo%3fgeneration=1.csv",
+        "gs://test-bucket/import/USER/20261122%7Cfoo%23frag.csv",
+        "gs://test-bucket/import/USER/20261122%7Cfoo%3bparam.csv",
+        "gs://test-bucket/import/USER/arbitrary-name.csv",
         "https://storage.googleapis.com/test-bucket/import%2fUSER%2f20261122.csv",
         "https://storage.googleapis.com/test-bucket/import/USER/a%5cb.csv",
         "https://storage.googleapis.com/test-bucket/import/USER/a%00.csv",
@@ -554,4 +559,80 @@ def test_validate_import_gcs_url_rejects_control_chars_and_invalid_bucket() -> N
         data.validate_import_gcs_url(
             "https://storage.googleapis.com/test-bucket/import/USER/a.csv",
             "../invalid-bucket",
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "gs://test-bucket/import/other.csv",
+        "gs://test-bucket/import/20261122|abc.csv",
+        "gs://test-bucket/import/OTHER_TYPE/20261122|abc.csv",
+        "gs://test-bucket/import/USER/nested/20261122|abc.csv",
+        "gs://test-bucket/import/USER/arbitrary-name.csv",
+        "gs://test-bucket/import/USER/20261122|abc%257Cdef.csv",
+        "https://storage.googleapis.com/test-bucket/import/USER/20261122%7Cabc%3fgeneration=1.csv",
+        "https://storage.googleapis.com/test-bucket/import/USER/20261122%7Cabc%231.csv",
+        "https://storage.googleapis.com/test-bucket/import/USER/20261122%7Cabc%3bparam.csv",
+    ],
+)
+def test_validate_import_gcs_url_enforces_prefix_and_basename_when_untyped(
+    bad_url: str,
+) -> None:
+    """Without expected_import_type, only import/<ImportType>/YYYYMMDD|<id>.csv fits."""
+    with pytest.raises(errors.InvalidField):
+        data.validate_import_gcs_url(bad_url, "test-bucket")
+
+
+@pytest.mark.asyncio
+async def test_cloud_storage_download_uses_pinned_bucket_and_blob_api(
+    tmp_path: typing.Any,
+) -> None:
+    """CloudStorage.download calls bucket().blob() without reparsing a URI string."""
+    from api.adapters.google.cloud_storage import CloudStorage
+
+    calls: list[tuple[str, str]] = []
+
+    class _FakeBlob:
+        def __init__(self, bucket_name: str, object_name: str) -> None:
+            self._bucket_name = bucket_name
+            self._object_name = object_name
+
+        def download_to_file(self, file_obj: typing.BinaryIO) -> None:
+            calls.append((self._bucket_name, self._object_name))
+            file_obj.write(b"ok")
+
+    class _FakeBucket:
+        def __init__(self, bucket_name: str) -> None:
+            self._bucket_name = bucket_name
+
+        def blob(self, object_name: str) -> _FakeBlob:
+            return _FakeBlob(self._bucket_name, object_name)
+
+    class _FakeClient:
+        def bucket(self, bucket_name: str) -> _FakeBucket:
+            return _FakeBucket(bucket_name)
+
+        def download_blob_to_file(
+            self, *args: typing.Any, **kwargs: typing.Any
+        ) -> None:
+            raise AssertionError("download_blob_to_file URI parsing must not be used")
+
+    adapter = CloudStorage.__new__(CloudStorage)
+    adapter.storage_path = "test-bucket"
+    adapter.audio_path = str(tmp_path)
+    adapter.client = _FakeClient()
+
+    out_path = await adapter.download(
+        "gs://test-bucket/import/USER/20261122|abc.csv",
+        "import-unit.csv",
+    )
+    assert out_path == os.path.realpath(os.path.join(str(tmp_path), "import-unit.csv"))
+    assert calls == [("test-bucket", "import/USER/20261122|abc.csv")]
+
+    adapter.storage_path = "test-bucket/nested"
+    with pytest.raises(errors.InvalidField):
+        await adapter.download(
+            "gs://test-bucket/nested/import/USER/20261122|abc.csv",
+            "import-unit.csv",
         )
