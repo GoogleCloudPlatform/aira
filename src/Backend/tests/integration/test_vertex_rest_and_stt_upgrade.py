@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import importlib.util
 import json
 import typing
 from types import SimpleNamespace
@@ -945,3 +946,8 @@ def test_stt_chirp_activates_chirp3_us_behind_flag_and_omits_options_on_global(
             storage=mock_storage,
             region="bad/region",
         )
+
+
+def test_vertexai_sdk_removed_from_backend_environment() -> None:
+    """Backend must not depend on deprecated google-cloud-aiplatform / vertexai."""
+    assert importlib.util.find_spec("vertexai") is None
