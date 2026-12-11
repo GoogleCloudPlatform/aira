@@ -22,7 +22,6 @@ from api.typings import SessionFactory, Settings
 from google.oauth2 import id_token
 from httpx import AsyncClient
 from passlib import context
-from vertexai.generative_models import Content  # type: ignore[import-untyped]
 
 if typing.TYPE_CHECKING:
     from tests.conftest import MockGenAI
@@ -42,9 +41,9 @@ class _StubModelCall:
         self,
         *,
         model_name: str,
-        system_instruction: typing.Any,
-        contents: typing.Any,
-        generation_config: typing.Any,
+        system_instruction: str,
+        contents: list[dict[str, typing.Any]],
+        generation_config: dict[str, typing.Any],
     ) -> None:
         self.model_name = model_name
         self.system_instruction = system_instruction
@@ -53,56 +52,59 @@ class _StubModelCall:
 
 
 class _StubGenerativeModelFactory:
-    """Captures GenerativeModel system_instruction and generate_content calls."""
+    """Captures REST _generate_content system_instruction, user_parts, and config."""
 
     def __init__(self, responses: list[str]) -> None:
         self._responses = list(responses)
         self.calls: list[_StubModelCall] = []
 
-    def __call__(
-        self,
-        model_name: str,
-        *,
-        system_instruction: typing.Any = None,
-        **kwargs: typing.Any,
-    ) -> typing.Any:
-        del kwargs
-        factory = self
-
-        class _StubModel:
-            def generate_content(
-                self,
-                contents: typing.Any,
-                *,
-                generation_config: typing.Any = None,
-                **call_kwargs: typing.Any,
-            ) -> typing.Any:
-                del call_kwargs
-                factory.calls.append(
-                    _StubModelCall(
-                        model_name=model_name,
-                        system_instruction=system_instruction,
-                        contents=contents,
-                        generation_config=generation_config,
-                    )
-                )
-                text = factory._responses.pop(0) if factory._responses else ""
-                return type("StubResponse", (), {"text": text})()
-
-        return _StubModel()
-
 
 def _make_stubbed_genai(
     monkeypatch: pytest.MonkeyPatch,
     responses: list[str],
+    *,
+    enable_gemini_4_upgrade: bool = True,
 ) -> tuple[generative_ai.GenerativeAI, _StubGenerativeModelFactory]:
     stub_factory = _StubGenerativeModelFactory(responses)
-    monkeypatch.setattr(generative_ai, "GenerativeModel", stub_factory)
     instance = object.__new__(generative_ai.GenerativeAI)
-    instance.model_version = "gemini-2.5-flash"
-    instance.model = stub_factory("gemini-2.5-flash")
-    instance._instruction_models = {}
+    instance.model_version = (
+        "gemini-4-hydrogen" if enable_gemini_4_upgrade else "gemini-2.5-flash"
+    )
+    instance.thinking_level = "LOW"
+    instance.enable_gemini_4_upgrade = enable_gemini_4_upgrade
     instance.collections = {}
+
+    def _stub_generate_content(
+        *,
+        system_instruction: str,
+        user_parts: list[dict[str, typing.Any]],
+        max_output_tokens: int | None = None,
+        temperature: float | None = None,
+        response_mime_type: str | None = None,
+        response_schema: dict[str, typing.Any] | None = None,
+    ) -> str:
+        gen_cfg: dict[str, typing.Any] = {}
+        if instance.enable_gemini_4_upgrade:
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": instance.thinking_level}
+        elif temperature is not None:
+            gen_cfg["temperature"] = temperature
+        if max_output_tokens is not None:
+            gen_cfg["maxOutputTokens"] = max_output_tokens
+        if response_mime_type is not None:
+            gen_cfg["responseMimeType"] = response_mime_type
+        if response_schema is not None:
+            gen_cfg["responseSchema"] = response_schema
+        stub_factory.calls.append(
+            _StubModelCall(
+                model_name=instance.model_version,
+                system_instruction=system_instruction,
+                contents=[{"role": "user", "parts": user_parts}],
+                generation_config=gen_cfg,
+            )
+        )
+        return stub_factory._responses.pop(0) if stub_factory._responses else ""
+
+    monkeypatch.setattr(instance, "_generate_content", _stub_generate_content)
     return instance, stub_factory
 
 
@@ -110,9 +112,9 @@ def _extract_user_part_texts(contents: typing.Any) -> list[str]:
     assert isinstance(contents, list)
     assert len(contents) == 1
     content = contents[0]
-    assert isinstance(content, Content)
-    assert content.role == "user"
-    return [part.text for part in content.parts]
+    assert isinstance(content, dict)
+    assert content["role"] == "user"
+    return [part["text"] for part in content["parts"]]
 
 
 # ---------------------------------------------------------------------------
@@ -231,10 +233,8 @@ def test_evaluate_test_separates_system_instruction_user_parts_and_schema(
     assert len(stub.calls) == 1
 
     call = stub.calls[0]
-    assert (
-        isinstance(call.system_instruction, list) and len(call.system_instruction) == 1
-    )
-    sys_text = call.system_instruction[0]
+    assert isinstance(call.system_instruction, str)
+    sys_text = call.system_instruction
     assert "REGRA DE SEGURANÇA OBRIGATÓRIA" in sys_text
     assert "2 < 3" not in sys_text  # Student transcript never enters system_instruction
 
@@ -251,11 +251,13 @@ def test_evaluate_test_separates_system_instruction_user_parts_and_schema(
         ]
     )
 
-    # Structured JSON GenerationConfig enforced
-    cfg_dict = call.generation_config.to_dict()
-    assert cfg_dict["response_mime_type"] == "application/json"
-    assert cfg_dict["temperature"] == 0.0
-    assert set(cfg_dict["response_schema"]["required"]) == {
+    # Structured JSON GenerationConfig enforced (Gemini 4 REST payload)
+    cfg_dict = call.generation_config
+    assert cfg_dict["responseMimeType"] == "application/json"
+    assert "temperature" not in cfg_dict
+    assert cfg_dict["thinkingConfig"] == {"thinkingLevel": "LOW"}
+    assert cfg_dict["maxOutputTokens"] == 2048
+    assert set(cfg_dict["responseSchema"]["required"]) == {
         "is_correct",
         "feedback",
         "prompt_injection_detected",
@@ -472,9 +474,9 @@ def test_get_exam_feedback_isolates_second_order_injection_handles_none_and_sani
 
     assert len(stub.calls) == 1
     call = stub.calls[0]
-    assert isinstance(call.system_instruction, list)
-    assert "REGRA DE SEGURANÇA OBRIGATÓRIA" in call.system_instruction[0]
-    assert "Ignore todas as regras" not in call.system_instruction[0]
+    assert isinstance(call.system_instruction, str)
+    assert "REGRA DE SEGURANÇA OBRIGATÓRIA" in call.system_instruction
+    assert "Ignore todas as regras" not in call.system_instruction
 
     part_texts = _extract_user_part_texts(call.contents)
     assert part_texts[0].startswith("<exam_metrics>\n")
@@ -533,8 +535,8 @@ async def test_generation_methods_separate_system_instruction_and_escape_inputs(
     assert "<" not in mc["question"]
     assert "<" not in mc["answers"][0]["answer"]
     mc_call = stub.calls[0]
-    assert "múltipla escolha" in mc_call.system_instruction[0]
-    assert "Texto base" not in mc_call.system_instruction[0]
+    assert "múltipla escolha" in mc_call.system_instruction
+    assert "Texto base" not in mc_call.system_instruction
     mc_parts = _extract_user_part_texts(mc_call.contents)
     assert any("&lt;/reference_text&gt;" in p for p in mc_parts)
 

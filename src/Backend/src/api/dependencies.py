@@ -606,6 +606,35 @@ def _build_looker_dashboard(settings: Settings) -> google.LookerDashboard:
     )
 
 
+def _is_gemini_4_upgrade_enabled(settings: Settings) -> bool:
+    raw = str(settings.get("enable_gemini_4_upgrade") or "").strip().lower()
+    return raw in {"true", "1", "yes"}
+
+
+def _build_generative_ai(settings: Settings) -> ports.GenAI:
+    upgrade_enabled = _is_gemini_4_upgrade_enabled(settings)
+    creds_path = (
+        ""
+        if settings.get("env", "local") == "prd"
+        else settings.get("gcp_storage_credentials", "")
+    )
+    default_model = "gemini-4-hydrogen" if upgrade_enabled else "gemini-2.5-flash"
+    default_location = "global" if upgrade_enabled else "us-central1"
+    default_embedding_model = (
+        "gemini-embedding-001" if upgrade_enabled else "text-embedding-004"
+    )
+    return google.GenerativeAI(
+        project_id=settings.get("project_id", ""),
+        model_version=settings.get("model_version") or default_model,
+        creds_path=creds_path,
+        location=settings.get("gcp_location") or default_location,
+        embedding_model=settings.get("embedding_model") or default_embedding_model,
+        embedding_location=settings.get("embedding_location") or "us-central1",
+        thinking_level=settings.get("thinking_level") or "LOW",
+        enable_gemini_4_upgrade=upgrade_enabled,
+    )
+
+
 class GoogleModule(injector.Module):
     """
     Google module.
@@ -617,17 +646,7 @@ class GoogleModule(injector.Module):
         """
         Provide the Generative AI.
         """
-        creds_path = (
-            ""
-            if settings.get("env", "local") == "prd"
-            else settings.get("gcp_storage_credentials", "")
-        )
-        return google.GenerativeAI(
-            project_id=settings.get("project_id", ""),
-            model_version=settings.get("model_version", "gemini-2.5-flash"),
-            creds_path=creds_path,
-            location=settings.get("gcp_location", "us-central1"),
-        )
+        return _build_generative_ai(settings)
 
     @injector.provider
     @injector.singleton
@@ -770,17 +789,7 @@ class InternetlessModule(injector.Module):
         """
         Provide the Generative AI.
         """
-        creds_path = (
-            ""
-            if settings.get("env", "local") == "prd"
-            else settings.get("gcp_storage_credentials", "")
-        )
-        return google.GenerativeAI(
-            project_id=settings.get("project_id", ""),
-            model_version=settings.get("model_version", "gemini-2.5-flash"),
-            creds_path=creds_path,
-            location=settings.get("gcp_location", "us-central1"),
-        )
+        return _build_generative_ai(settings)
 
     @injector.provider
     @injector.singleton

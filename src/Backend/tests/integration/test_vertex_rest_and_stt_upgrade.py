@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import datetime
+import json
 import typing
 from types import SimpleNamespace
 
 import fastapi
+import google.auth as google_auth
 import google.cloud.speech_v2 as speech
+import httpx
 import injector
 import pytest
 from api import dependencies, factory, models, ports
 from api.adapters import google
-from api.adapters.google import speech_to_text_v2
+from api.adapters.google import generative_ai, speech_to_text_v2
 from api.helpers import auth
 from api.helpers.schemas import TokenData
 from api.typings import Settings
+from google.auth.transport import requests as google_requests
+from google.oauth2 import service_account
 from httpx import ASGITransport, AsyncClient
 
 
@@ -244,3 +249,445 @@ async def test_characterization_processor_genai_endpoints_contract() -> None:
         )
         assert q_resp.status_code == 200
         assert q_resp.json() == {"question": "Por que chove?"}
+
+
+class _StubAuthProvider:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.closed = False
+
+    def auth_headers(self, method: str, url: str) -> dict[str, str]:
+        self.calls.append((method, url))
+        return {"Authorization": "Bearer test-token"}
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_build_vertex_endpoint_url_handles_global_multiregion_and_validation() -> None:
+    assert (
+        generative_ai._build_vertex_endpoint_url(
+            "my-proj", "global", "gemini-4-hydrogen", "generateContent"
+        )
+        == "https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global"
+        "/publishers/google/models/gemini-4-hydrogen:generateContent"
+    )
+    assert (
+        generative_ai._build_vertex_endpoint_url(
+            "my-proj", "GLOBAL", "gemini-4-hydrogen", "generateContent"
+        )
+        == "https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global"
+        "/publishers/google/models/gemini-4-hydrogen:generateContent"
+    )
+    assert (
+        generative_ai._build_vertex_endpoint_url(
+            "my-proj", "us", "gemini-4-hydrogen", "generateContent"
+        )
+        == "https://aiplatform.us.rep.googleapis.com/v1/projects/my-proj/locations/us"
+        "/publishers/google/models/gemini-4-hydrogen:generateContent"
+    )
+    assert (
+        generative_ai._build_vertex_endpoint_url(
+            "my-proj", "eu", "gemini-4-hydrogen", "generateContent"
+        )
+        == "https://aiplatform.eu.rep.googleapis.com/v1/projects/my-proj/locations/eu"
+        "/publishers/google/models/gemini-4-hydrogen:generateContent"
+    )
+    assert (
+        generative_ai._build_vertex_endpoint_url(
+            "my-proj", "us-central1", "gemini-embedding-001", "predict"
+        )
+        == "https://us-central1-aiplatform.googleapis.com/v1/projects/my-proj"
+        "/locations/us-central1/publishers/google/models/gemini-embedding-001:predict"
+    )
+
+    for bad_args in (
+        ("", "global", "gemini-4-hydrogen", "generateContent"),
+        ("../evil", "global", "gemini-4-hydrogen", "generateContent"),
+        ("my-proj", "us/central1", "gemini-4-hydrogen", "generateContent"),
+        ("my-proj", "global", "../bad", "generateContent"),
+    ):
+        with pytest.raises(ValueError):
+            generative_ai._build_vertex_endpoint_url(*bad_args)
+
+
+def test_extract_candidate_text_skips_thought_parts_and_raises_on_empty() -> None:
+    payload = {
+        "candidates": [
+            {
+                "finishReason": "STOP",
+                "content": {
+                    "role": "model",
+                    "parts": [
+                        {"thought": True, "text": "internal reasoning"},
+                        {"text": "Resposta "},
+                        {"text": "final."},
+                    ],
+                },
+            }
+        ]
+    }
+    assert generative_ai._extract_candidate_text(payload) == "Resposta final."
+
+    with pytest.raises(ValueError):
+        generative_ai._extract_candidate_text({"candidates": []})
+
+    with pytest.raises(ValueError):
+        generative_ai._extract_candidate_text(
+            {
+                "candidates": [
+                    {
+                        "finishReason": "MAX_TOKENS",
+                        "content": {
+                            "parts": [{"thought": True, "text": "truncated thought"}]
+                        },
+                    }
+                ]
+            }
+        )
+
+
+def test_vertex_auth_provider_is_lazy_scoped_and_closable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    default_calls: list[typing.Any] = []
+    sa_calls: list[tuple[str, typing.Any]] = []
+    closed_sessions: list[bool] = []
+
+    class _FakeCreds:
+        def before_request(
+            self,
+            request: typing.Any,
+            method: str,
+            url: str,
+            headers: dict[str, str],
+        ) -> None:
+            del request, method, url
+            headers["Authorization"] = "Bearer fake-adc"
+
+    class _FakeSession:
+        def close(self) -> None:
+            closed_sessions.append(True)
+
+    class _FakeRequest:
+        def __init__(self) -> None:
+            self.session = _FakeSession()
+
+    def _fake_default(*, scopes: typing.Any = None) -> tuple[typing.Any, str]:
+        default_calls.append(scopes)
+        return _FakeCreds(), "test-project"
+
+    def _fake_sa(
+        filename: str, *, scopes: typing.Any = None
+    ) -> typing.Any:
+        sa_calls.append((filename, scopes))
+        return _FakeCreds()
+
+    monkeypatch.setattr(google_auth, "default", _fake_default)
+    monkeypatch.setattr(
+        service_account.Credentials, "from_service_account_file", _fake_sa
+    )
+    monkeypatch.setattr(google_requests, "Request", _FakeRequest)
+
+    adc_provider = generative_ai._VertexAuthProvider()
+    assert default_calls == []
+    headers = adc_provider.auth_headers("POST", "https://aiplatform.googleapis.com/v1")
+    assert headers == {"Authorization": "Bearer fake-adc"}
+    assert default_calls == [["https://www.googleapis.com/auth/cloud-platform"]]
+    adc_provider.close()
+    assert closed_sessions == [True]
+
+    sa_provider = generative_ai._VertexAuthProvider(creds_path="local-sa.json")
+    assert sa_calls == []
+    sa_provider.auth_headers("POST", "https://aiplatform.googleapis.com/v1")
+    assert sa_calls == [
+        ("local-sa.json", ["https://www.googleapis.com/auth/cloud-platform"])
+    ]
+    sa_provider.close()
+
+
+def test_backend_genai_upgrade_flag_on_uses_gemini4_global_rest_and_thinking_level(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_requests: list[tuple[str, dict[str, typing.Any]]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_requests.append((str(request.url), body))
+        if len(captured_requests) == 1:
+            reply = json.dumps(
+                {
+                    "is_correct": True,
+                    "feedback": "Muito bem!",
+                    "prompt_injection_detected": False,
+                }
+            )
+        else:
+            reply = "Otimo desempenho na prova!"
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {
+                            "role": "model",
+                            "parts": [
+                                {"thought": True, "text": "hidden thought"},
+                                {"text": reply},
+                            ],
+                        },
+                    }
+                ]
+            },
+        )
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(_handler),
+        timeout=httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0),
+    )
+    auth_provider = _StubAuthProvider()
+    adapter = generative_ai.GenerativeAI(
+        project_id="test-project",
+        model_version="gemini-4-hydrogen",
+        location="global",
+        thinking_level="LOW",
+        embedding_model="gemini-embedding-001",
+        embedding_location="us-central1",
+        enable_gemini_4_upgrade=True,
+        auth_provider=auth_provider,  # type: ignore[arg-type]
+        http_client=client,
+        chroma_client=SimpleNamespace(),
+    )
+
+    is_correct, feedback = adapter.evaluate_test(
+        models.QuestionType.SHORT_EXPLANATIONS,
+        "Por que chove?",
+        "Porque o vapor condensa nas nuvens.",
+    )
+    assert is_correct is True
+    assert feedback == "Muito bem!"
+
+    summary = adapter.get_exam_feedback([])
+    assert summary == "Otimo desempenho na prova!"
+
+    assert len(captured_requests) == 2
+    for url, body in captured_requests:
+        assert (
+            url
+            == "https://aiplatform.googleapis.com/v1/projects/test-project"
+            "/locations/global/publishers/google/models/gemini-4-hydrogen:generateContent"
+        )
+        gen_cfg = body["generationConfig"]
+        assert "temperature" not in gen_cfg
+        assert gen_cfg["thinkingConfig"] == {"thinkingLevel": "LOW"}
+        assert gen_cfg["maxOutputTokens"] == 2048
+
+    assert captured_requests[0][1]["generationConfig"]["responseMimeType"] == (
+        "application/json"
+    )
+    client.close()
+
+    with pytest.raises(ValueError):
+        generative_ai.GenerativeAI(
+            project_id="test-project",
+            model_version="gemini-4-hydrogen",
+            location="global",
+            thinking_level="MINIMAL",
+            enable_gemini_4_upgrade=True,
+            auth_provider=auth_provider,  # type: ignore[arg-type]
+            http_client=client,
+            chroma_client=SimpleNamespace(),
+        )
+
+
+def test_backend_genai_upgrade_flag_off_preserves_legacy_rest_behavior() -> None:
+    captured_requests: list[tuple[str, dict[str, typing.Any]]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_requests.append((str(request.url), body))
+        reply = json.dumps(
+            {
+                "is_correct": True,
+                "feedback": "Correto!",
+                "prompt_injection_detected": False,
+            }
+        )
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {"parts": [{"text": reply}]},
+                    }
+                ]
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(_handler))
+    adapter = generative_ai.GenerativeAI(
+        project_id="test-project",
+        model_version="gemini-2.5-flash",
+        location="us-central1",
+        enable_gemini_4_upgrade=False,
+        auth_provider=_StubAuthProvider(),  # type: ignore[arg-type]
+        http_client=client,
+        chroma_client=SimpleNamespace(),
+    )
+
+    is_correct, feedback = adapter.evaluate_test(
+        models.QuestionType.SHORT_EXPLANATIONS,
+        "Quanto e 2+2?",
+        "Quatro",
+    )
+    assert is_correct is True
+    assert feedback == "Correto!"
+    assert (
+        captured_requests[0][0]
+        == "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project"
+        "/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent"
+    )
+    gen_cfg = captured_requests[0][1]["generationConfig"]
+    assert gen_cfg["temperature"] == 0.0
+    assert gen_cfg["maxOutputTokens"] == 512
+    assert "thinkingConfig" not in gen_cfg
+    client.close()
+
+
+def test_generate_words_retries_on_http_429_and_default_timeout_is_60s(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    attempts = 0
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(429, request=request, json={"error": "rate limit"})
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {
+                            "parts": [{"text": "casa bola pato gato rato"}]
+                        },
+                    }
+                ]
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(_handler))
+    adapter = generative_ai.GenerativeAI(
+        project_id="test-project",
+        model_version="gemini-4-hydrogen",
+        location="global",
+        enable_gemini_4_upgrade=True,
+        auth_provider=_StubAuthProvider(),  # type: ignore[arg-type]
+        http_client=client,
+        chroma_client=SimpleNamespace(),
+    )
+    words = adapter.generate_words("3", models.QuestionType.WORDS)
+    assert len(words) == 3
+    assert attempts == 2
+    client.close()
+
+    owned_adapter = generative_ai.GenerativeAI(
+        project_id="test-project",
+        model_version="gemini-4-hydrogen",
+        location="global",
+        enable_gemini_4_upgrade=True,
+        auth_provider=_StubAuthProvider(),  # type: ignore[arg-type]
+        chroma_client=SimpleNamespace(),
+    )
+    assert owned_adapter._http_client.timeout.read is not None
+    assert owned_adapter._http_client.timeout.read >= 60.0
+    owned_adapter.close()
+
+
+def test_vertex_ai_embedding_function_sends_one_instance_per_predict_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    requests_seen: list[tuple[str, dict[str, typing.Any]]] = []
+    call_count = 0
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        body = json.loads(request.content.decode("utf-8"))
+        requests_seen.append((str(request.url), body))
+        if call_count == 2:
+            return httpx.Response(429, request=request, json={"error": "throttled"})
+        return httpx.Response(
+            200,
+            request=request,
+            json={"predictions": [{"embeddings": {"values": [0.1, 0.2, 0.3]}}]},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(_handler))
+    embed_fn = generative_ai.VertexAIEmbeddingFunction(
+        project_id="test-project",
+        location="us-central1",
+        model_name="gemini-embedding-001",
+        auth_provider=_StubAuthProvider(),  # type: ignore[arg-type]
+        http_client=client,
+        output_dimensionality=768,
+    )
+    vectors = embed_fn(["chunk 1", "chunk 2", "chunk 3"])
+    assert len(vectors) == 3
+    # 3 chunks + 1 retry on chunk 2 = 4 POSTs, each with strictly 1 instance
+    assert len(requests_seen) == 4
+    for url, body in requests_seen:
+        assert (
+            url
+            == "https://us-central1-aiplatform.googleapis.com/v1/projects/test-project"
+            "/locations/us-central1/publishers/google/models/gemini-embedding-001:predict"
+        )
+        assert len(body["instances"]) == 1
+        assert body["parameters"] == {
+            "autoTruncate": True,
+            "outputDimensionality": 768,
+        }
+    client.close()
+
+
+def test_provide_generative_ai_activates_gemini4_defaults_behind_feature_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[dict[str, typing.Any]] = []
+
+    def _fake_genai(*_args: typing.Any, **kwargs: typing.Any) -> str:
+        captured.append(kwargs)
+        return "genai"
+
+    monkeypatch.setattr(google, "GenerativeAI", _fake_genai)
+
+    enabled_settings = Settings(
+        {
+            "env": "prd",
+            "project_id": "test-project",
+            "enable_gemini_4_upgrade": "true",
+        }
+    )
+    dependencies.GoogleModule().provide_generative_ai(enabled_settings)
+    dependencies.InternetlessModule().provide_generative_ai(enabled_settings)
+
+    assert len(captured) == 2
+    for kwargs in captured:
+        assert kwargs["model_version"] == "gemini-4-hydrogen"
+        assert kwargs["location"] == "global"
+        assert kwargs["thinking_level"] == "LOW"
+        assert kwargs["embedding_model"] == "gemini-embedding-001"
+        assert kwargs["embedding_location"] == "us-central1"
+        assert kwargs["enable_gemini_4_upgrade"] is True
+        assert kwargs["creds_path"] == ""
