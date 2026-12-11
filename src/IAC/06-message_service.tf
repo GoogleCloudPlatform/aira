@@ -21,6 +21,11 @@ resource "google_pubsub_subscription" "processor_queue" {
     ttl = ""
   }
 
+  retry_policy {
+    minimum_backoff = "10s"
+    maximum_backoff = "600s"
+  }
+
   push_config {
     push_endpoint = "${var.backend_url}/api/v1/processor/_handle"
 
@@ -63,6 +68,11 @@ resource "google_pubsub_subscription" "conversion_queue" {
     ttl = ""
   }
 
+  retry_policy {
+    minimum_backoff = "10s"
+    maximum_backoff = "600s"
+  }
+
   push_config {
     push_endpoint = "${var.backend_url}/api/v1/processor/convert/_handle"
 
@@ -101,6 +111,11 @@ resource "google_pubsub_subscription" "kb_processing" {
 
   expiration_policy {
     ttl = ""
+  }
+
+  retry_policy {
+    minimum_backoff = "10s"
+    maximum_backoff = "600s"
   }
 
   push_config {
