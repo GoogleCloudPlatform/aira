@@ -149,6 +149,7 @@ def _provision_initial_admin(
             :id, NULL, NULL, 'PASSWORD', :role_id, 'Admin',
             :email, :password_hash, NULL, now(), now()
         )
+        ON CONFLICT (email_address) DO NOTHING
         """
     ).bindparams(
         sa.bindparam("id", type_=sa.UUID()),
@@ -170,14 +171,14 @@ def upgrade() -> None:
     connection = op.get_bind()
     removed = _purge_legacy_default_admin(connection)
     if removed:
-        logger.info(
+        logger.warning(
             "Removed %d user account(s) using the legacy default admin password hash.",
             removed,
         )
 
     credentials = _load_initial_admin_credentials()
     if credentials is None:
-        logger.info(
+        logger.warning(
             "Skipping initial admin user creation; set both %s and %s in the "
             "environment to provision one.",
             _EMAIL_ENV_VAR,

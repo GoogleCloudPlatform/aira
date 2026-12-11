@@ -21,7 +21,7 @@ from alembic.config import Config as AlembicConfig
 from alembic.runtime import migration as alembic_migration
 from alembic.script import ScriptDirectory
 from api import models, ports
-from api.helpers import auth
+from api.helpers import admin_bootstrap, auth
 from api.typings import SessionFactory
 from httpx import AsyncClient
 
@@ -428,3 +428,133 @@ async def test_remediation_fails_closed_when_admin_role_missing(
                 trans.rollback()
     finally:
         sync_engine.dispose()
+
+
+def test_backend_ignore_files_preserve_migrations_versions() -> None:
+    """Ignore files must only exclude root /versions/, never migrations/versions/."""
+    for filename in (".gcloudignore", ".dockerignore"):
+        ignore_file = BACKEND_ROOT / filename
+        assert ignore_file.exists(), f"Expected {ignore_file} to exist"
+        lines = [
+            line.strip()
+            for line in ignore_file.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        assert "versions/" not in lines, (
+            f"Unanchored 'versions/' in {filename} excludes migrations/versions/"
+        )
+        assert "versions" not in lines, (
+            f"Unanchored 'versions' in {filename} excludes migrations/versions/"
+        )
+        assert "migrations/versions/" not in lines
+        assert "migrations/" not in lines
+        assert "/versions/" in lines
+
+
+@pytest.mark.asyncio
+async def test_startup_bootstrap_provisions_admin_after_migration_already_at_head(
+    unauthenticated_client: AsyncClient,
+    session_factory: SessionFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Operators can still bootstrap an admin via env vars on startup even when
+    revision c9f4e2a1b7d3 already ran without env vars and purged the legacy admin."""
+    sync_engine = await _make_sync_engine(session_factory)
+    sync_url = sync_engine.url.render_as_string(hide_password=False)
+    mixed_email = f"Recovery.Admin+{uuid.uuid4().hex[:8]}@School.Org"
+    normalized_email = mixed_email.lower()
+    strong_password = f"RecoveryAdmin!{uuid.uuid4().hex[:8]}"
+    created_role_id: uuid.UUID | None = None
+
+    monkeypatch.delenv("_INITIAL_ADMIN_EMAIL", raising=False)
+    monkeypatch.delenv("_INITIAL_ADMIN_PASSWORD", raising=False)
+
+    try:
+        # Unset env vars must be a zero-effect no-op.
+        assert admin_bootstrap.bootstrap_initial_admin_from_env(sync_url) is False
+
+        with sync_engine.begin() as sync_conn:
+            row = sync_conn.execute(
+                sa.text("SELECT id FROM roles WHERE name = 'admin' LIMIT 1")
+            ).fetchone()
+            if row is None:
+                created_role_id = uuid.uuid4()
+                sync_conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO roles (
+                            id, name, display_name, description, scopes,
+                            created_at, updated_at
+                        )
+                        VALUES (
+                            :id, 'admin', '{}'::json, '{}'::json,
+                            '["admin"]'::jsonb, now(), now()
+                        )
+                        """
+                    ),
+                    {"id": created_role_id},
+                )
+
+        # Before bootstrap, login fails with 401.
+        before_login = await unauthenticated_client.post(
+            "/api/v1/auth/token",
+            json={"email_address": normalized_email, "password": strong_password},
+        )
+        assert before_login.status_code == 401
+
+        # Bootstrap on startup (without re-running c9f4e2a1b7d3) provisions the admin.
+        monkeypatch.setenv("_INITIAL_ADMIN_EMAIL", f"  {mixed_email}  ")
+        monkeypatch.setenv("_INITIAL_ADMIN_PASSWORD", strong_password)
+        assert admin_bootstrap.bootstrap_initial_admin_from_env(sync_url) is True
+
+        # Repeating startup with a case-variant email and new password is a no-op.
+        monkeypatch.setenv("_INITIAL_ADMIN_EMAIL", normalized_email.upper())
+        monkeypatch.setenv("_INITIAL_ADMIN_PASSWORD", "DifferentStrongPass!9999")
+        assert admin_bootstrap.bootstrap_initial_admin_from_env(sync_url) is False
+
+        # Login succeeds only with the originally provisioned password.
+        wrong_login = await unauthenticated_client.post(
+            "/api/v1/auth/token",
+            json={
+                "email_address": normalized_email,
+                "password": "DifferentStrongPass!9999",
+            },
+        )
+        assert wrong_login.status_code == 401
+
+        good_login = await unauthenticated_client.post(
+            "/api/v1/auth/token",
+            json={"email_address": normalized_email, "password": strong_password},
+        )
+        assert good_login.status_code == 200
+        assert "admin" in good_login.json()["scopes"]
+    finally:
+        with sync_engine.begin() as sync_conn:
+            sync_conn.execute(
+                sa.text("DELETE FROM users WHERE lower(email_address) = :email"),
+                {"email": normalized_email},
+            )
+            if created_role_id is not None:
+                sync_conn.execute(
+                    sa.text("DELETE FROM roles WHERE id = :rid"),
+                    {"rid": created_role_id},
+                )
+        sync_engine.dispose()
+
+
+def test_startup_bootstrap_fails_closed_on_invalid_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Partial/weak env vars or missing DB URI fail closed without echoing secrets."""
+    secret_pw = "WeakShort1!"
+    monkeypatch.setenv("_INITIAL_ADMIN_EMAIL", "admin@school.org")
+    monkeypatch.setenv("_INITIAL_ADMIN_PASSWORD", secret_pw)
+    with pytest.raises(ValueError) as exc_info:
+        admin_bootstrap.bootstrap_initial_admin_from_env(
+            "postgresql://postgres:postgres@localhost:5433/postgres"
+        )
+    assert secret_pw not in str(exc_info.value)
+
+    monkeypatch.setenv("_INITIAL_ADMIN_PASSWORD", "ValidStrongPassword!1234")
+    with pytest.raises(RuntimeError, match="database URI"):
+        admin_bootstrap.bootstrap_initial_admin_from_env("")
