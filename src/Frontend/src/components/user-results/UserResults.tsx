@@ -73,8 +73,8 @@ const UserResults : React.FC<TUserResults> = ({ user_id }) => {
     }, [mounted]);
 
     if (isLoading) return <SkeletonResults />;
-    if (!data || !options || isEmpty(options) || isEmpty(data)) return <UserResultsEmptyState />;
     if (error) return <>could not load data</>;
+    if (!data || !options || isEmpty(options) || isEmpty(data)) return <UserResultsEmptyState />;
     
     const handleSelectExam = (id: string) => {
         const exam = options.find((exam: IExam)=> exam.id === id);
