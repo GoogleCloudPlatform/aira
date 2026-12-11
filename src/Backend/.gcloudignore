@@ -22,7 +22,7 @@ cloudstorage/
 dist/
 build/
 tests/
-versions/
+/versions/
 test.pdf
 docker-compose.yaml
 docker-compose.override.yml
