@@ -5,6 +5,7 @@ Module with the implementation of speech to text
 import datetime
 import logging
 import os
+import re
 import threading
 import typing
 import uuid
@@ -19,6 +20,7 @@ from api import ports
 from api.helpers import util
 
 TOTAL_TIME = datetime.timedelta(seconds=61)
+_VALID_STT_REGION_RE = re.compile(r"^[a-z0-9-]+$")
 
 
 logger = logging.getLogger(__name__)
@@ -293,7 +295,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
     Implementation of google's speech to text.
     """
 
-    _RECOGNIZER_CACHE: typing.ClassVar[dict[tuple[str, str, str], str]] = {}
+    _RECOGNIZER_CACHE: typing.ClassVar[dict[tuple[str, str, str, str], str]] = {}
     _CACHE_LOCK: typing.ClassVar[threading.Lock] = threading.Lock()
 
     def __init__(
@@ -302,19 +304,32 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
         creds_path: str,
         storage: ports.Storage,
         language: str = "pt-BR",
+        region: str = "us",
+        model_type: str = "chirp_3",
     ):
         self.credentials = None
         if creds_path:
             self.credentials = service_account.Credentials.from_service_account_file(
                 creds_path
             )
-        self.region = "us-central1"
-        self.options = client_options.ClientOptions(  # type: ignore[no-untyped-call]
-            api_endpoint=f"{self.region}-speech.googleapis.com"
-        )
-        self.client = speech.SpeechAsyncClient(
-            credentials=self.credentials, client_options=self.options
-        )
+        normalized_region = (region or "").strip().lower()
+        if not normalized_region or not _VALID_STT_REGION_RE.fullmatch(
+            normalized_region
+        ):
+            raise ValueError(f"Invalid Speech-to-Text region: {region!r}")
+        self.region = normalized_region
+        self.model_type = (model_type or "").strip() or "chirp_3"
+        self.options: client_options.ClientOptions | None
+        if self.region == "global":
+            self.options = None
+            self.client = speech.SpeechAsyncClient(credentials=self.credentials)
+        else:
+            self.options = client_options.ClientOptions(
+                api_endpoint=f"{self.region}-speech.googleapis.com"
+            )
+            self.client = speech.SpeechAsyncClient(
+                credentials=self.credentials, client_options=self.options
+            )
         self.storage: ports.Storage = storage
         self.language = language
         self.project_id = project_id
@@ -324,7 +339,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
     def _get_recognizer(
         self, credentials: service_account.Credentials | None, language: str
     ) -> str:
-        cache_key = (self.project_id, self.region, language)
+        cache_key = (self.project_id, self.region, language, self.model_type)
         if cached := self._RECOGNIZER_CACHE.get(cache_key):
             return cached
 
@@ -332,16 +347,19 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
             if cached := self._RECOGNIZER_CACHE.get(cache_key):
                 return cached
 
-            sync_client = speech.SpeechClient(
-                credentials=credentials, client_options=self.options
-            )
+            if self.options is None:
+                sync_client = speech.SpeechClient(credentials=credentials)
+            else:
+                sync_client = speech.SpeechClient(
+                    credentials=credentials, client_options=self.options
+                )
             list_request = speech.ListRecognizersRequest(
                 parent=f"projects/{self.project_id}/locations/{self.region}"
             )
             recognizers = sync_client.list_recognizers(request=list_request)
             recognizer: speech.Recognizer
             for recognizer in recognizers:
-                if recognizer.model == "chirp":
+                if recognizer.model == self.model_type:
                     self._RECOGNIZER_CACHE[cache_key] = recognizer.name
                     return recognizer.name
 
@@ -350,7 +368,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
                 max_alternatives=0,
             )
             created_name = self._create_recognizer(
-                sync_client, self.region, "chirp", language, features
+                sync_client, self.region, self.model_type, language, features
             )
             self._RECOGNIZER_CACHE[cache_key] = created_name
             return created_name
@@ -391,7 +409,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
         depth: int = 0,
         sample_rate: int | None = None,
         channels: int | None = None,
-        model_type: str = "chirp",
+        model_type: str = "chirp_3",
     ) -> str:
         """
         Run speech to text.
@@ -424,7 +442,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
             i = 1
             if file_result := response.results.get(path):
                 transcript_stt = file_result.transcript
-                if result := transcript_stt.results[0]:
+                for result in transcript_stt.results:
                     if result.alternatives and (alternative := result.alternatives[0]):
                         for word_obj in alternative.words:
                             start_time = word_obj.start_offset
@@ -457,21 +475,25 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
                                     if word_data.isdecimal()
                                     else [word_data]
                                 )
-                    if depth < 2 and (total_time - last_time).total_seconds() >= 5.0:
-                        new_transcript = await self._rerun_audio(
-                            path,
-                            desired,
-                            start_time=last_time,
-                            last_time=total_time,
-                            phrases=phrases_id,
-                            words=words,
-                            duration=duration,
-                            i=i,
-                            depth=depth + 1,
-                            sample_rate=sample_rate,
-                            channels=channels,
-                        )
-                        transcript_arr.extend(new_transcript.split(" "))
+                if (
+                    transcript_stt.results
+                    and depth < 2
+                    and (total_time - last_time).total_seconds() >= 5.0
+                ):
+                    new_transcript = await self._rerun_audio(
+                        path,
+                        desired,
+                        start_time=last_time,
+                        last_time=total_time,
+                        phrases=phrases_id,
+                        words=words,
+                        duration=duration,
+                        i=i,
+                        depth=depth + 1,
+                        sample_rate=sample_rate,
+                        channels=channels,
+                    )
+                    transcript_arr.extend(new_transcript.split(" "))
             result_transc = " ".join(transcript_arr)
         except IndexError:
             return ""
@@ -520,7 +542,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
             depth=depth,
             sample_rate=sample_rate,
             channels=channels,
-            model_type="latest_short",
+            model_type=self.model_type,
         )
         return process_result
 

@@ -366,7 +366,12 @@ async def process(  # noqa: PLR0915
         models.QuestionType.WORDS,
         models.QuestionType.COMPLEX_WORDS,
     }:
-        model_type = "chirp"
+        upgrade_enabled = (
+            str(settings.get("enable_gemini_4_upgrade") or "").strip().lower()
+            in {"true", "1", "yes"}
+        )
+        default_chirp = "chirp_3" if upgrade_enabled else "chirp"
+        model_type = settings.get("stt_chirp_model") or default_chirp
         version = "v2chirp"
     speech = dependencies.get_speech_to_text(version, settings, storage)
     tts_words = await speech.process(

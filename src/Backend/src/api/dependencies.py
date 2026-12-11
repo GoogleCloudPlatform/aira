@@ -965,10 +965,15 @@ def get_speech_to_text(
                 storage=storage,
             )
         case "v2chirp":
+            upgrade_enabled = _is_gemini_4_upgrade_enabled(settings)
+            default_region = "us" if upgrade_enabled else "us-central1"
+            default_model = "chirp_3" if upgrade_enabled else "chirp"
             return google.SpeechToTextV2Chirp(
                 project_id=settings.get("project_id", ""),
                 creds_path=creds_path,
                 storage=storage,
+                region=settings.get("stt_chirp_location") or default_region,
+                model_type=settings.get("stt_chirp_model") or default_model,
             )
         case _:
             raise ValueError("Invalid version")

@@ -691,3 +691,257 @@ def test_provide_generative_ai_activates_gemini4_defaults_behind_feature_flag(
         assert kwargs["embedding_location"] == "us-central1"
         assert kwargs["enable_gemini_4_upgrade"] is True
         assert kwargs["creds_path"] == ""
+
+
+@pytest.mark.asyncio
+async def test_speech_to_text_v2_chirp_multi_segment_iterates_all_and_hoists_tail_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_storage: ports.Storage,
+) -> None:
+    """Prove-it test: multi-segment results are all read and tail rerun runs once."""
+    rerun_calls: list[tuple[float, float]] = []
+
+    seg1 = SimpleNamespace(
+        alternatives=[
+            SimpleNamespace(
+                words=[
+                    SimpleNamespace(
+                        word="casa",
+                        start_offset=datetime.timedelta(seconds=0),
+                        end_offset=datetime.timedelta(seconds=1),
+                    )
+                ]
+            )
+        ]
+    )
+    seg2 = SimpleNamespace(
+        alternatives=[
+            SimpleNamespace(
+                words=[
+                    SimpleNamespace(
+                        word="bola",
+                        start_offset=datetime.timedelta(seconds=2),
+                        end_offset=datetime.timedelta(seconds=3),
+                    )
+                ]
+            )
+        ]
+    )
+    fake_response = SimpleNamespace(
+        results={
+            "gs://bucket/audio.wav": SimpleNamespace(
+                transcript=SimpleNamespace(results=[seg1, seg2])
+            )
+        }
+    )
+
+    class _FakeOp:
+        async def result(self) -> typing.Any:
+            return fake_response
+
+    class _FakeAsyncClient:
+        def __init__(self, **_kwargs: typing.Any) -> None:
+            pass
+
+        async def batch_recognize(self, *, request: typing.Any) -> _FakeOp:
+            del request
+            return _FakeOp()
+
+    class _FakeSyncClient:
+        def __init__(self, **_kwargs: typing.Any) -> None:
+            pass
+
+        def list_recognizers(self, *, request: typing.Any) -> list[typing.Any]:
+            del request
+            return [
+                SimpleNamespace(
+                    model="chirp_3",
+                    name="projects/test-project/locations/us/recognizers/c3",
+                )
+            ]
+
+    monkeypatch.setattr(speech, "SpeechAsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(speech, "SpeechClient", _FakeSyncClient)
+    monkeypatch.setattr(speech_to_text_v2.SpeechToTextV2Chirp, "_RECOGNIZER_CACHE", {})
+
+    stt = google.SpeechToTextV2Chirp(
+        project_id="test-project",
+        creds_path="",
+        storage=mock_storage,
+        region="us",
+        model_type="chirp_3",
+    )
+
+    async def _fake_rerun(
+        path: str,
+        desired: str,
+        start_time: datetime.timedelta,
+        last_time: datetime.timedelta,
+        *_args: typing.Any,
+        **_kwargs: typing.Any,
+    ) -> str:
+        del path, desired
+        rerun_calls.append((start_time.total_seconds(), last_time.total_seconds()))
+        return "pato"
+
+    monkeypatch.setattr(stt, "_rerun_audio", _fake_rerun)
+
+    transcript = await stt.process(
+        phrases_id="",
+        path="gs://bucket/audio.wav",
+        desired="audio.wav",
+        words=["casa", "bola", "pato"],
+        duration=10,
+    )
+    assert transcript == "casa bola pato"
+    assert rerun_calls == [(3.0, 10.0)]
+
+
+@pytest.mark.asyncio
+async def test_speech_to_text_v2_chirp_empty_results_returns_empty_without_rerun(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_storage: ports.Storage,
+) -> None:
+    rerun_calls: list[typing.Any] = []
+    fake_response = SimpleNamespace(
+        results={
+            "gs://bucket/silent.wav": SimpleNamespace(
+                transcript=SimpleNamespace(results=[])
+            )
+        }
+    )
+
+    class _FakeOp:
+        async def result(self) -> typing.Any:
+            return fake_response
+
+    class _FakeAsyncClient:
+        def __init__(self, **_kwargs: typing.Any) -> None:
+            pass
+
+        async def batch_recognize(self, *, request: typing.Any) -> _FakeOp:
+            del request
+            return _FakeOp()
+
+    class _FakeSyncClient:
+        def __init__(self, **_kwargs: typing.Any) -> None:
+            pass
+
+        def list_recognizers(self, *, request: typing.Any) -> list[typing.Any]:
+            del request
+            return [
+                SimpleNamespace(
+                    model="chirp_3",
+                    name="projects/test-project/locations/us/recognizers/c3",
+                )
+            ]
+
+    monkeypatch.setattr(speech, "SpeechAsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(speech, "SpeechClient", _FakeSyncClient)
+    monkeypatch.setattr(speech_to_text_v2.SpeechToTextV2Chirp, "_RECOGNIZER_CACHE", {})
+
+    stt = google.SpeechToTextV2Chirp(
+        project_id="test-project",
+        creds_path="",
+        storage=mock_storage,
+        region="us",
+        model_type="chirp_3",
+    )
+
+    async def _fake_rerun(*args: typing.Any, **kwargs: typing.Any) -> str:
+        rerun_calls.append((args, kwargs))
+        return "should-not-run"
+
+    monkeypatch.setattr(stt, "_rerun_audio", _fake_rerun)
+
+    transcript = await stt.process(
+        phrases_id="",
+        path="gs://bucket/silent.wav",
+        desired="silent.wav",
+        words=[],
+        duration=10,
+    )
+    assert transcript == ""
+    assert rerun_calls == []
+
+
+def test_stt_chirp_activates_chirp3_us_behind_flag_and_omits_options_on_global(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_storage: ports.Storage,
+) -> None:
+    async_kwargs_list: list[dict[str, typing.Any]] = []
+    sync_kwargs_list: list[dict[str, typing.Any]] = []
+    list_parents: list[str] = []
+
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs: typing.Any) -> None:
+            async_kwargs_list.append(kwargs)
+
+    class _FakeSyncClient:
+        def __init__(self, **kwargs: typing.Any) -> None:
+            sync_kwargs_list.append(kwargs)
+
+        def list_recognizers(self, *, request: typing.Any) -> list[typing.Any]:
+            list_parents.append(request.parent)
+            return [
+                SimpleNamespace(
+                    model="chirp_3",
+                    name=f"{request.parent}/recognizers/c3",
+                ),
+                SimpleNamespace(
+                    model="chirp",
+                    name=f"{request.parent}/recognizers/c1",
+                ),
+            ]
+
+    monkeypatch.setattr(speech, "SpeechAsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(speech, "SpeechClient", _FakeSyncClient)
+    monkeypatch.setattr(speech_to_text_v2.SpeechToTextV2Chirp, "_RECOGNIZER_CACHE", {})
+
+    enabled_settings = Settings(
+        {
+            "env": "prd",
+            "project_id": "test-project",
+            "enable_gemini_4_upgrade": "true",
+        }
+    )
+    stt_us = dependencies.get_speech_to_text("v2chirp", enabled_settings, mock_storage)
+    assert isinstance(stt_us, google.SpeechToTextV2Chirp)
+    assert stt_us.region == "us"
+    assert stt_us.model_type == "chirp_3"
+    assert stt_us.recognizer_name == "projects/test-project/locations/us/recognizers/c3"
+    assert async_kwargs_list[-1]["client_options"].api_endpoint == (
+        "us-speech.googleapis.com"
+    )
+    assert sync_kwargs_list[-1]["client_options"].api_endpoint == (
+        "us-speech.googleapis.com"
+    )
+
+    global_override = Settings(
+        {
+            "env": "prd",
+            "project_id": "test-project",
+            "enable_gemini_4_upgrade": "true",
+            "stt_chirp_location": "global",
+            "stt_chirp_model": "chirp_3",
+        }
+    )
+    stt_global = dependencies.get_speech_to_text(
+        "v2chirp", global_override, mock_storage
+    )
+    assert isinstance(stt_global, google.SpeechToTextV2Chirp)
+    assert stt_global.region == "global"
+    assert "client_options" not in async_kwargs_list[-1]
+    assert "client_options" not in sync_kwargs_list[-1]
+    assert list_parents == [
+        "projects/test-project/locations/us",
+        "projects/test-project/locations/global",
+    ]
+
+    with pytest.raises(ValueError):
+        google.SpeechToTextV2Chirp(
+            project_id="test-project",
+            creds_path="",
+            storage=mock_storage,
+            region="bad/region",
+        )
