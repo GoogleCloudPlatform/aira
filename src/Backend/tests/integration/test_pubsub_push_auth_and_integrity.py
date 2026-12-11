@@ -976,6 +976,7 @@ async def test_pubsub_push_routes_stay_excluded_from_openapi(
     paths = resp.json()["paths"]
     assert "/api/v1/processor/_handle" not in paths
     assert "/api/v1/processor/convert/_handle" not in paths
+    assert "/api/v1/admin/knowledge-base/process-message" not in paths
 
 
 def test_terraform_pubsub_push_subscriptions_require_oidc_token() -> None:
@@ -983,7 +984,7 @@ def test_terraform_pubsub_push_subscriptions_require_oidc_token() -> None:
     tf_path = repo_root / "IAC" / "06-message_service.tf"
     tf_text = tf_path.read_text(encoding="utf-8")
 
-    for sub_name in ("processor_queue", "conversion_queue"):
+    for sub_name in ("processor_queue", "conversion_queue", "kb_processing"):
         block_match = re.search(
             rf'resource\s+"google_pubsub_subscription"\s+"{sub_name}"\s*\{{(.*?)\n\}}',
             tf_text,

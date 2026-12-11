@@ -37,9 +37,12 @@ services:
       _GCP_BIGQUERY_CREDENTIALS: ${_GCP_BIGQUERY_CREDENTIALS:-service-full.json}
       _GCP_FB_CREDENTIALS: ${_GCP_FB_CREDENTIALS:-service-full.json}
       _DATABASE_URI: postgresql+asyncpg://postgres:postgres@db:5432/postgres
-      _PUBSUB_TOPIC: ${_PUBSUB_TOPIC:-processor-queue}
-      _PUBSUB_CONVERT_TOPIC: ${_PUBSUB_CONVERT_TOPIC:-conversion-queue}
-      _PUBSUB_SEND_EMAIL_TOPIC: ${_PUBSUB_SEND_EMAIL_TOPIC:-send-email-queue}
+      _DB_POOL_SIZE: ${_DB_POOL_SIZE}
+      _DB_MAX_OVERFLOW: ${_DB_MAX_OVERFLOW}
+      _PUBSUB_TOPIC: ${_PUBSUB_TOPIC:-processor_queue_topic}
+      _PUBSUB_CONVERT_TOPIC: ${_PUBSUB_CONVERT_TOPIC:-conversion_queue_topic}
+      _KB_PROCESSING_TOPIC: ${_KB_PROCESSING_TOPIC:-kb_processing_topic}
+      _VERTEX_DATASTORE_ID: ${_VERTEX_DATASTORE_ID}
       _DATABASE_TEST_URI: postgresql+asyncpg://postgres:postgres@db-test:5432/postgres
       _BUCKET_PATH: ${_BUCKET_PATH:-rad-stt-dev-store-audio}
       _BQ_TABLE_NAME: ${_BQ_TABLE_NAME:-student_results}
@@ -93,16 +96,28 @@ services:
       - storage
   
   frontend:
-    image: us-east1-docker.pkg.dev/rad-stt-dev/app-stt/frontend:54861f1
+    build:
+      context: ../Frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api.dev.localhost/api/v1/}
+        NEXT_PUBLIC_FIREBASE_API_KEY: ${NEXT_PUBLIC_FIREBASE_API_KEY:-${FIREBASE_API_KEY}}
+        NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:-${FIREBASE_AUTH_DOMAIN}}
+        NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${NEXT_PUBLIC_FIREBASE_PROJECT_ID:-${FIREBASE_PROJECT_ID}}
+        NEXT_PUBLIC_FIREBASE_APP_ID: ${NEXT_PUBLIC_FIREBASE_APP_ID:-${FIREBASE_APP_ID}}
+        NEXT_PUBLIC_LOOKER: ${NEXT_PUBLIC_LOOKER:-${LOOKER}}
+        NEXT_PUBLIC_LOOKER_GENERAL_DASHBOARD_ID: ${NEXT_PUBLIC_LOOKER_GENERAL_DASHBOARD_ID:-1}
+        NEXT_PUBLIC_LOOKER_LEARNERS_DASHBOARD_ID: ${NEXT_PUBLIC_LOOKER_LEARNERS_DASHBOARD_ID:-2}
+        NEXT_PUBLIC_TUTORIAL_BUCKET: ${NEXT_PUBLIC_TUTORIAL_BUCKET}
     environment:
-      API_URL: http://api.dev.localhost/api/v1/
-      FIREBASE_API_KEY: ${FIREBASE_API_KEY}
-      FIREBASE_AUTH_DOMAIN: ${FIREBASE_AUTH_DOMAIN}
-      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID}
-      FIREBASE_APP_ID: ${FIREBASE_APP_ID}
-      LOOKER: ${LOOKER}
-      LOOKER_GENERAL_DASHBOARD_ID: 1
-      LOOKER_LEARNERS_DASHBOARD_ID: 2
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api.dev.localhost/api/v1/}
+      NEXT_PUBLIC_FIREBASE_API_KEY: ${NEXT_PUBLIC_FIREBASE_API_KEY:-${FIREBASE_API_KEY}}
+      NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:-${FIREBASE_AUTH_DOMAIN}}
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${NEXT_PUBLIC_FIREBASE_PROJECT_ID:-${FIREBASE_PROJECT_ID}}
+      NEXT_PUBLIC_FIREBASE_APP_ID: ${NEXT_PUBLIC_FIREBASE_APP_ID:-${FIREBASE_APP_ID}}
+      NEXT_PUBLIC_LOOKER: ${NEXT_PUBLIC_LOOKER:-${LOOKER}}
+      NEXT_PUBLIC_LOOKER_GENERAL_DASHBOARD_ID: ${NEXT_PUBLIC_LOOKER_GENERAL_DASHBOARD_ID:-1}
+      NEXT_PUBLIC_LOOKER_LEARNERS_DASHBOARD_ID: ${NEXT_PUBLIC_LOOKER_LEARNERS_DASHBOARD_ID:-2}
+      NEXT_PUBLIC_TUTORIAL_BUCKET: ${NEXT_PUBLIC_TUTORIAL_BUCKET}
     depends_on:
       - api
     labels:
@@ -141,21 +156,21 @@ services:
       PUBSUB_CONFIG: |
         [
           {
-            "name": "processor-queue",
+            "name": "processor_queue_topic",
             "subscriptions": [
-              {"id": "process-api", "endpoint": "http://host.docker.internal:8000/api/v1/processor/_handle"}
+              {"id": "processor_queue_subs", "endpoint": "http://host.docker.internal:8000/api/v1/processor/_handle"}
             ]
           },
           {
-            "name": "conversion-queue",
+            "name": "conversion_queue_topic",
             "subscriptions": [
-              {"id": "convert-api", "endpoint": "http://host.docker.internal:8000/api/v1/processor/convert/_handle"}
+              {"id": "conversion_queue_subs", "endpoint": "http://host.docker.internal:8000/api/v1/processor/convert/_handle"}
             ]
           },
           {
-            "name": "send-email-queue",
+            "name": "kb_processing_topic",
             "subscriptions": [
-              {"id": "send-email-api", "endpoint": "http://host.docker.internal:8000/api/v1/processor/email/_handle"}
+              {"id": "kb_processing_subs", "endpoint": "http://host.docker.internal:8000/api/v1/admin/knowledge-base/process-message"}
             ]
           }
         ]

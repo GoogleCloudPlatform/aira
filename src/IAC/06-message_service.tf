@@ -104,12 +104,19 @@ resource "google_pubsub_subscription" "kb_processing" {
   }
 
   push_config {
-    # TODO(security): Attach oidc_token and enforce auth.validate_pubsub_token on
-    # /api/v1/admin/knowledge-base/process-message (and update local_pubsub_forwarder.py.example).
     push_endpoint = "${var.backend_url}/api/v1/admin/knowledge-base/process-message"
+
+    oidc_token {
+      service_account_email = google_service_account.service_account_pubsub_push.email
+      audience              = var.backend_url
+    }
 
     attributes = {
       x-goog-version = "v1"
     }
   }
+
+  depends_on = [
+    google_service_account_iam_member.pubsub_push_token_creator
+  ]
 }

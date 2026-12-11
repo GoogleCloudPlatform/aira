@@ -129,6 +129,13 @@ resource "google_storage_bucket" "bucket_kb_files" {
     response_header = ["*"]
     max_age_seconds = 3600
   }
+
+  cors {
+    origin          = ["http://127.0.0.1:3000"]
+    method          = ["GET", "HEAD", "PUT", "POST", "DELETE"]
+    response_header = ["*"]
+    max_age_seconds = 3600
+  }
 }
 
 ## Giving permission for backend SA in bucket_kb_files ##
@@ -137,6 +144,7 @@ resource "google_storage_bucket_iam_binding" "backend_kb_objectAdmin" {
   role   = "roles/storage.objectAdmin"
   members = [
     "serviceAccount:${google_service_account.service_account_backend.email}",
+    "serviceAccount:${google_service_account.service_account_gcs.email}",
   ]
 }
 

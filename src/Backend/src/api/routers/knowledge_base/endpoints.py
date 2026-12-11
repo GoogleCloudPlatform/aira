@@ -323,16 +323,19 @@ async def retry_file_processing(
         await uow.commit()
 
         # Publish Pub/Sub message to trigger processing
-        payload = {"file_id": str(kb_file.id)}
-        await publisher.publish(
-            topic=settings.get("pubsub_topic", ""),
-            message=json.dumps(payload).encode("utf-8")
-        )
+        message = KBProcessingMessage(file_id=str(kb_file.id))
+        topic_name = settings.get("kb_processing_topic", "kb_processing_topic")
+        await publisher.publish(message=message, topic=topic_name)
 
         return {"message": "Processing retried successfully"}
 
 
-@router.post("/process-message", response_model=None, include_in_schema=False)
+@router.post(
+    "/process-message",
+    response_model=None,
+    include_in_schema=False,
+    dependencies=[fastapi.Security(auth.validate_pubsub_token)],
+)
 async def process_message(
     body: PubsubRequest = fastapi.Body(...),
     background_tasks: fastapi.BackgroundTasks = fastapi.BackgroundTasks(),

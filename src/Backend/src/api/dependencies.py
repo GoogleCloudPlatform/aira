@@ -94,8 +94,8 @@ class EngineSQLAlchemy(injector.Module):
             pool_timeout=60,
             pool_pre_ping=True,
             pool_recycle=-1,
-            max_overflow=20,
-            pool_size=15,
+            max_overflow=int(settings.get("db_max_overflow") or 4),
+            pool_size=int(settings.get("db_pool_size") or 4),
             future=True,
             connect_args={
                 "server_settings": {
@@ -617,10 +617,15 @@ class GoogleModule(injector.Module):
         """
         Provide the Generative AI.
         """
+        creds_path = (
+            ""
+            if settings.get("env", "local") == "prd"
+            else settings.get("gcp_storage_credentials", "")
+        )
         return google.GenerativeAI(
             project_id=settings.get("project_id", ""),
-            model_version=settings.get("model_version", "gemini-1.5-flash"),
-            creds_path=settings.get("gcp_storage_credentials", ""),
+            model_version=settings.get("model_version", "gemini-2.5-flash"),
+            creds_path=creds_path,
             location=settings.get("gcp_location", "us-central1"),
         )
 
@@ -765,10 +770,15 @@ class InternetlessModule(injector.Module):
         """
         Provide the Generative AI.
         """
+        creds_path = (
+            ""
+            if settings.get("env", "local") == "prd"
+            else settings.get("gcp_storage_credentials", "")
+        )
         return google.GenerativeAI(
             project_id=settings.get("project_id", ""),
-            model_version=settings.get("model_version", "gemini-1.5-flash"),
-            creds_path=settings.get("gcp_storage_credentials", ""),
+            model_version=settings.get("model_version", "gemini-2.5-flash"),
+            creds_path=creds_path,
             location=settings.get("gcp_location", "us-central1"),
         )
 
@@ -929,9 +939,9 @@ def get_speech_to_text(
     """
     Get the speech to text.
     """
-    creds_path = settings.get("gcp_stt_credentials", "") or settings.get(
-        "gcp_storage_credentials", ""
-    )
+    creds_path = settings.get("gcp_stt_credentials", "")
+    if settings.get("env", "local") != "prd" and not creds_path:
+        creds_path = settings.get("gcp_storage_credentials", "")
     match version:
         case "v2":
             return google.SpeechToTextV2(
@@ -948,7 +958,7 @@ def get_speech_to_text(
         case "v2chirp":
             return google.SpeechToTextV2Chirp(
                 project_id=settings.get("project_id", ""),
-                creds_path=settings.get("gcp_stt_credentials", ""),
+                creds_path=creds_path,
                 storage=storage,
             )
         case _:

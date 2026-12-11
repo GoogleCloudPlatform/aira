@@ -76,7 +76,7 @@ resource "google_service_account" "service_account_cloud_build" {
 resource "google_project_iam_member" "service_account_backend_role" {
   project = var.project_id
   provider = google-beta
-  for_each = toset(["roles/speech.admin","roles/secretmanager.secretAccessor","roles/firebaseauth.admin","roles/iam.serviceAccountTokenCreator","roles/bigquery.dataViewer","roles/bigquery.dataOwner","roles/pubsub.publisher","roles/cloudtrace.agent","roles/aiplatform.user"])
+  for_each = toset(["roles/speech.admin","roles/secretmanager.secretAccessor","roles/firebaseauth.admin","roles/iam.serviceAccountTokenCreator","roles/bigquery.dataViewer","roles/bigquery.dataOwner","roles/bigquery.jobUser","roles/pubsub.publisher","roles/cloudtrace.agent","roles/aiplatform.user","roles/discoveryengine.editor"])
   role    = each.key
   member  = "serviceAccount:${google_service_account.service_account_backend.email}"
   depends_on = [
@@ -148,4 +148,11 @@ resource "google_project_iam_member" "service_account_looker" {
   depends_on = [
     google_project_service.project
   ]
+}
+
+resource "google_secret_manager_secret_iam_member" "agent_engine_public_key_accessor" {
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.public_key.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:service-${var.project_number}@gcp-sa-aiplatform-re.iam.gserviceaccount.com"
 }

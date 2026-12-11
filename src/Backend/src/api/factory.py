@@ -80,7 +80,7 @@ def create_app(container: injector.Injector) -> fastapi.FastAPI:
     # tracing_context.setup(app)
 
     fastapi_injector.attach_injector(app, container)
-    if setts.get("env", "local") == "local":
+    if setts.get("env") == "local":
         start_middleware(app)
 
     return app

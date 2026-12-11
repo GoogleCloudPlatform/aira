@@ -6,6 +6,8 @@ import sqlalchemy as sa
 from httpx import AsyncClient
 
 from api import models
+from api.helpers import auth
+from api.routers.knowledge_base.endpoints import KBProcessingMessage
 
 
 @pytest.mark.asyncio
@@ -216,7 +218,25 @@ async def test_delete_file(client: AsyncClient, session_factory, mock_gen_ai):
 
 
 @pytest.mark.asyncio
-async def test_process_message_endpoint(client: AsyncClient, session_factory):
+async def test_process_message_requires_pubsub_oidc(
+    unauthenticated_client: AsyncClient,
+):
+    payload_data = {"file_id": str(uuid.uuid4())}
+    encoded_data = base64.b64encode(json.dumps(payload_data).encode("utf-8")).decode(
+        "utf-8"
+    )
+    pubsub_req = {
+        "subscription": "kb_processing_subs",
+        "message": {"messageId": "998", "data": encoded_data},
+    }
+    response = await unauthenticated_client.post(
+        "/api/v1/admin/knowledge-base/process-message", json=pubsub_req
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_process_message_endpoint(test_app, client: AsyncClient, session_factory):
     # 1. Populate file
     file_id = uuid.uuid4()
     async with session_factory() as session:
@@ -234,7 +254,7 @@ async def test_process_message_endpoint(client: AsyncClient, session_factory):
         session.add(f)
         await session.commit()
 
-    # 2. Simulate Pub/Sub Push Message
+    # 2. Simulate authenticated Pub/Sub Push Message
     payload_data = {"file_id": str(file_id)}
     encoded_data = base64.b64encode(json.dumps(payload_data).encode("utf-8")).decode(
         "utf-8"
@@ -245,9 +265,22 @@ async def test_process_message_endpoint(client: AsyncClient, session_factory):
         "message": {"messageId": "999", "data": encoded_data},
     }
 
-    response = await client.post(
-        "/api/v1/admin/knowledge-base/process-message", json=pubsub_req
-    )
+    async def _allow_pubsub() -> None:
+        return None
+
+    previous_override = test_app.dependency_overrides.get(auth.validate_pubsub_token)
+    test_app.dependency_overrides[auth.validate_pubsub_token] = _allow_pubsub
+    try:
+        response = await client.post(
+            "/api/v1/admin/knowledge-base/process-message", json=pubsub_req
+        )
+    finally:
+        if previous_override is None:
+            test_app.dependency_overrides.pop(auth.validate_pubsub_token, None)
+        else:
+            test_app.dependency_overrides[auth.validate_pubsub_token] = (
+                previous_override
+            )
     assert response.status_code == 200
 
     # 3. Check file status transitions to 'completed'
@@ -297,7 +330,9 @@ async def test_get_file_view_url(client: AsyncClient, session_factory):
 
 
 @pytest.mark.asyncio
-async def test_retry_file_processing(client: AsyncClient, session_factory):
+async def test_retry_file_processing(
+    client: AsyncClient, session_factory, mock_publisher
+):
     # 1. Populate a failed file
     file_id = uuid.uuid4()
     async with session_factory() as session:
@@ -320,7 +355,12 @@ async def test_retry_file_processing(client: AsyncClient, session_factory):
     assert response.status_code == 200
     assert response.json()["message"] == "Processing retried successfully"
 
-    # 3. Check status is updated back to processing
+    # 3. Check Pub/Sub message matches KBProcessingMessage contract on kb_processing_topic
+    assert mock_publisher.published == [
+        (KBProcessingMessage(file_id=str(file_id)), "kb_processing_topic")
+    ]
+
+    # 4. Check status is updated back to processing
     async with session_factory() as session:
         stmt = sa.select(models.KnowledgeBaseFile).where(models.KnowledgeBaseFile.id == file_id)
         res = await session.execute(stmt)

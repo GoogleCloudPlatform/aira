@@ -4,7 +4,14 @@ RUN apk update && apk add --no-cache libc6-compat
 RUN corepack enable && corepack prepare pnpm@9.0.2 --activate 
 WORKDIR /app
 COPY package.json pnpm-lock.yaml ./
-RUN pnpm install --only=production --frozen-lockfile
+RUN pnpm install --frozen-lockfile
+
+FROM node:20-alpine AS prod-deps
+RUN apk update && apk add --no-cache libc6-compat
+RUN corepack enable && corepack prepare pnpm@9.0.2 --activate
+WORKDIR /app
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --prod --frozen-lockfile
 
 # Rebuild the source code only when needed
 FROM node:20-alpine AS builder
@@ -34,7 +41,6 @@ RUN echo "NEXT_PUBLIC_LOOKER_LEARNERS_DASHBOARD_ID=$NEXT_PUBLIC_LOOKER_LEARNERS_
 RUN echo "NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL" >> .env
 RUN echo "NEXT_PUBLIC_TUTORIAL_BUCKET=$NEXT_PUBLIC_TUTORIAL_BUCKET" >> .env
 
-RUN cat .env
 WORKDIR /app
 COPY . .
 COPY --from=deps /app/node_modules ./node_modules
@@ -49,7 +55,7 @@ ENV NODE_ENV production
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/next.config.mjs ./next.config.mjs
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./package.json
 
 

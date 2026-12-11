@@ -45,7 +45,9 @@ class SpeechToTextV2(ports.SpeechToText):
         self.options = client_options.ClientOptions(  # type: ignore[no-untyped-call]
             api_endpoint=f"{self.region}-speech.googleapis.com"
         )
-        self.client = speech.SpeechAsyncClient(credentials=self.credentials)
+        self.client = speech.SpeechAsyncClient(
+            credentials=self.credentials, client_options=self.options
+        )
         self.storage: ports.Storage = storage
         self.language = language
         self.project_id = project_id

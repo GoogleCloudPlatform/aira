@@ -59,6 +59,7 @@ ddtrace = "^2.20.0"
 chromadb = "^0.6.3"
 pypdf = "^5.4.0"
 python-multipart = "^0.0.29"
+google-cloud-discoveryengine = ">=0.13.0,<0.14.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.2.0"
