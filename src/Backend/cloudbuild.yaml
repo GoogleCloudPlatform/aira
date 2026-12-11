@@ -49,9 +49,11 @@ steps:
         "sa-$PROJECT_NUMBER-back-engine@$PROJECT_ID.iam.gserviceaccount.com",
         "--min-instances",
         "1",
+        "--max-instances",
+        "${_MAX_INSTANCES}",
         "--remove-secrets=LOOKERSDK_BASE_URL,LOOKERSDK_CLIENT_ID,LOOKERSDK_CLIENT_SECRET",
         "--update-secrets=_BUCKET_PATH=bucket_name:latest,_DATABASE_URI=sql_connection_url:latest,_PUBSUB_TOPIC=processor_queue:latest,_BQ_DATASET=dataset_name:latest,_BQ_TABLE_NAME=table_name:latest,_PUBSUB_CONVERT_TOPIC=conversion_queue:latest,_ORIGIN=front_url:latest,_LOOKER_SECRET=looker_secret:latest,/secrets/api/gcs_sa_key=gcs_sa_key:latest,_SENDGRID_KEY=sendgrid_api_key:latest",
-        "--set-env-vars=^|^_GCP_STORAGE_CREDENTIALS=/secrets/api/gcs_sa_key|_MODEL_VERSION=${_MODEL_VERSION}|_PROJECT_ID=$PROJECT_ID|_ENV=prd|_LOOKER_HOST=${_LOOKER_HOST}|_LOOKER_ALLOWED_DASHBOARD_IDS=${_LOOKER_ALLOWED_DASHBOARD_IDS}|_FRONT_BASE_URL=${_FRONTEND_URL}|_FORGOT_PW_TEMPLATE=${_FORGOT_PW_TEMPLATE}|_SENDER_EMAIL=${_SENDER_EMAIL}|_KB_BUCKET_PATH=$PROJECT_ID-aira-kb-files|_KB_PROCESSING_TOPIC=kb_processing_topic|_VERTEX_DATASTORE_ID=${_VERTEX_DATASTORE_ID}|_PUBSUB_SERVICE_ACCOUNT_EMAIL=sa-$PROJECT_NUMBER-pubsub-push@$PROJECT_ID.iam.gserviceaccount.com|_PUBSUB_AUDIENCE=${_BACKEND_URL}",
+        "--set-env-vars=^|^_GCP_STORAGE_CREDENTIALS=/secrets/api/gcs_sa_key|_MODEL_VERSION=${_MODEL_VERSION}|_PROJECT_ID=$PROJECT_ID|_ENV=prd|_DB_POOL_SIZE=${_DB_POOL_SIZE}|_DB_MAX_OVERFLOW=${_DB_MAX_OVERFLOW}|_DB_POOL_TIMEOUT=${_DB_POOL_TIMEOUT}|_LOOKER_HOST=${_LOOKER_HOST}|_LOOKER_ALLOWED_DASHBOARD_IDS=${_LOOKER_ALLOWED_DASHBOARD_IDS}|_FRONT_BASE_URL=${_FRONTEND_URL}|_FORGOT_PW_TEMPLATE=${_FORGOT_PW_TEMPLATE}|_SENDER_EMAIL=${_SENDER_EMAIL}|_KB_BUCKET_PATH=$PROJECT_ID-aira-kb-files|_KB_PROCESSING_TOPIC=kb_processing_topic|_VERTEX_DATASTORE_ID=${_VERTEX_DATASTORE_ID}|_PUBSUB_SERVICE_ACCOUNT_EMAIL=sa-$PROJECT_NUMBER-pubsub-push@$PROJECT_ID.iam.gserviceaccount.com|_PUBSUB_AUDIENCE=${_BACKEND_URL}",
         # TODO(security): Browser clients currently call the backend directly.
         # Consider fronting the API with Cloud Load Balancing + --ingress=internal-and-cloud-load-balancing
         # (or splitting internal Pub/Sub workers onto a separate --no-allow-unauthenticated Cloud Run service).
@@ -68,6 +70,10 @@ substitutions:
   _FORGOT_PW_TEMPLATE: "update-here"
   _SENDER_EMAIL: "update-here@domain.com"
   _VERTEX_DATASTORE_ID: ""
+  _MAX_INSTANCES: "2"
+  _DB_POOL_SIZE: "2"
+  _DB_MAX_OVERFLOW: "2"
+  _DB_POOL_TIMEOUT: "15"
 images:
   - "us-central1-docker.pkg.dev/$PROJECT_ID/app-stt/backend:latest"
 serviceAccount: projects/${PROJECT_ID}/serviceAccounts/sa-${PROJECT_NUMBER}-cloudbuild@${PROJECT_ID}.iam.gserviceaccount.com

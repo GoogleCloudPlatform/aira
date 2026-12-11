@@ -5,6 +5,7 @@ Module with the implementation of speech to text
 import datetime
 import logging
 import os
+import threading
 import typing
 import uuid
 
@@ -29,6 +30,9 @@ class SpeechToTextV2(ports.SpeechToText):
     Implementation of google's speech to text.
     """
 
+    _RECOGNIZER_CACHE: typing.ClassVar[dict[tuple[str, str, str, str], str]] = {}
+    _CACHE_LOCK: typing.ClassVar[threading.Lock] = threading.Lock()
+
     def __init__(
         self,
         project_id: str,
@@ -41,13 +45,10 @@ class SpeechToTextV2(ports.SpeechToText):
             self.credentials = service_account.Credentials.from_service_account_file(
                 creds_path
             )
-        self.region = "us-central1"
-        self.options = client_options.ClientOptions(  # type: ignore[no-untyped-call]
-            api_endpoint=f"{self.region}-speech.googleapis.com"
-        )
-        self.client = speech.SpeechAsyncClient(
-            credentials=self.credentials, client_options=self.options
-        )
+        # latest_long / latest_short recognizers live in locations/global, so the
+        # async client must target the default global endpoint (speech.googleapis.com).
+        self.region = "global"
+        self.client = speech.SpeechAsyncClient(credentials=self.credentials)
         self.storage: ports.Storage = storage
         self.language = language
         self.project_id = project_id
@@ -63,28 +64,45 @@ class SpeechToTextV2(ports.SpeechToText):
 
     def _get_recognizer(
         self,
-        credentials: service_account.Credentials,
+        credentials: service_account.Credentials | None,
         language: str,
         model_type: str = "latest_long",
     ) -> str:
-        sync_client = speech.SpeechClient(credentials=credentials)
-        list_request = speech.ListRecognizersRequest(
-            parent=f"projects/{self.project_id}/locations/global"
-        )
-        recognizers = sync_client.list_recognizers(request=list_request)
-        recognizer: speech.Recognizer
-        for recognizer in recognizers:
-            if recognizer.model == model_type:
-                return recognizer.name
+        cache_key = (self.project_id, self.region, language, model_type)
+        if cached := self._RECOGNIZER_CACHE.get(cache_key):
+            return cached
 
-        features = cloud_speech.RecognitionFeatures(
-            enable_word_confidence=True,
-            enable_word_time_offsets=True,
-            max_alternatives=0,
-        )
-        return self._create_recognizer(
-            sync_client, "global", model_type, language, features
-        )
+        with self._CACHE_LOCK:
+            if cached := self._RECOGNIZER_CACHE.get(cache_key):
+                return cached
+
+            sync_client = speech.SpeechClient(credentials=credentials)
+            list_request = speech.ListRecognizersRequest(
+                parent=f"projects/{self.project_id}/locations/{self.region}"
+            )
+            recognizers = sync_client.list_recognizers(request=list_request)
+            found_name: str | None = None
+            recognizer: speech.Recognizer
+            for recognizer in recognizers:
+                if recognizer.model in {"latest_long", "latest_short"}:
+                    self._RECOGNIZER_CACHE[
+                        (self.project_id, self.region, language, recognizer.model)
+                    ] = recognizer.name
+                if recognizer.model == model_type and found_name is None:
+                    found_name = recognizer.name
+            if found_name is not None:
+                return found_name
+
+            features = cloud_speech.RecognitionFeatures(
+                enable_word_confidence=True,
+                enable_word_time_offsets=True,
+                max_alternatives=0,
+            )
+            created_name = self._create_recognizer(
+                sync_client, self.region, model_type, language, features
+            )
+            self._RECOGNIZER_CACHE[cache_key] = created_name
+            return created_name
 
     def _create_recognizer(
         self,
@@ -275,6 +293,9 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
     Implementation of google's speech to text.
     """
 
+    _RECOGNIZER_CACHE: typing.ClassVar[dict[tuple[str, str, str], str]] = {}
+    _CACHE_LOCK: typing.ClassVar[threading.Lock] = threading.Lock()
+
     def __init__(
         self,
         project_id: str,
@@ -301,27 +322,38 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
         self.recognizer_name = self._get_recognizer(self.credentials, language)
 
     def _get_recognizer(
-        self, credentials: service_account.Credentials, language: str
+        self, credentials: service_account.Credentials | None, language: str
     ) -> str:
-        sync_client = speech.SpeechClient(
-            credentials=credentials, client_options=self.options
-        )
-        list_request = speech.ListRecognizersRequest(
-            parent=f"projects/{self.project_id}/locations/{self.region}"
-        )
-        recognizers = sync_client.list_recognizers(request=list_request)
-        recognizer: speech.Recognizer
-        for recognizer in recognizers:
-            if recognizer.model == "chirp":
-                return recognizer.name
+        cache_key = (self.project_id, self.region, language)
+        if cached := self._RECOGNIZER_CACHE.get(cache_key):
+            return cached
 
-        features = cloud_speech.RecognitionFeatures(
-            enable_word_time_offsets=True,
-            max_alternatives=0,
-        )
-        return self._create_recognizer(
-            sync_client, self.region, "chirp", language, features
-        )
+        with self._CACHE_LOCK:
+            if cached := self._RECOGNIZER_CACHE.get(cache_key):
+                return cached
+
+            sync_client = speech.SpeechClient(
+                credentials=credentials, client_options=self.options
+            )
+            list_request = speech.ListRecognizersRequest(
+                parent=f"projects/{self.project_id}/locations/{self.region}"
+            )
+            recognizers = sync_client.list_recognizers(request=list_request)
+            recognizer: speech.Recognizer
+            for recognizer in recognizers:
+                if recognizer.model == "chirp":
+                    self._RECOGNIZER_CACHE[cache_key] = recognizer.name
+                    return recognizer.name
+
+            features = cloud_speech.RecognitionFeatures(
+                enable_word_time_offsets=True,
+                max_alternatives=0,
+            )
+            created_name = self._create_recognizer(
+                sync_client, self.region, "chirp", language, features
+            )
+            self._RECOGNIZER_CACHE[cache_key] = created_name
+            return created_name
 
     def _create_recognizer(
         self,

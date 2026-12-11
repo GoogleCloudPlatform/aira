@@ -91,11 +91,11 @@ class EngineSQLAlchemy(injector.Module):
         return sqlalchemy_aio.create_async_engine(
             url=settings.get("database_uri", ""),
             echo=False,
-            pool_timeout=60,
+            pool_timeout=int(settings.get("db_pool_timeout") or 15),
             pool_pre_ping=True,
-            pool_recycle=-1,
-            max_overflow=int(settings.get("db_max_overflow") or 4),
-            pool_size=int(settings.get("db_pool_size") or 4),
+            pool_recycle=int(settings.get("db_pool_recycle") or 1800),
+            max_overflow=int(settings.get("db_max_overflow") or 2),
+            pool_size=int(settings.get("db_pool_size") or 2),
             future=True,
             connect_args={
                 "server_settings": {

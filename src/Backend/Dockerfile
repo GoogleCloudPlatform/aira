@@ -45,7 +45,7 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
     pip uninstall -y pip
 
 ENV PORT=8080 \
-    GUNICORN_WORKERS=6 \
+    GUNICORN_WORKERS=2 \
     VERSION=$VERSION
 
 CMD exec python stt.pex --bind :$PORT --workers $GUNICORN_WORKERS --threads 1 --timeout 0 --worker-tmp-dir=/dev/shm
