@@ -75,6 +75,22 @@ class GroupRepository(ports.GroupRepository):
         """
         await self._session.delete(group_model)
 
+    async def has_groups_for_grade(self, grade: models.Grades) -> bool:
+        """
+        Return True if at least one group is associated with the given grade.
+        """
+        # Source: https://docs.sqlalchemy.org/en/20/core/selectable.html#sqlalchemy.sql.expression.exists
+        stmt = sa.select(
+            sa.exists(
+                sa.select(1)
+                .select_from(models.Group)
+                .join(models.Series, models.Group.series_id == models.Series.id)
+                .where(models.Series.name == grade.value)
+            )
+        )
+        result = await self._session.execute(stmt)
+        return bool(result.scalar_one())
+
     async def create_or_update(
         self,
         sync_group: typings.CreateOrUpdateGroup,

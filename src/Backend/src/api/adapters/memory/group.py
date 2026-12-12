@@ -95,6 +95,12 @@ class GroupRepository(ports.GroupRepository):
             items = [item for item in items if item.customer_id in customer_ids]
         return items
 
+    async def has_groups_for_grade(self, grade: models.Grades) -> bool:
+        """
+        Return True if at least one in-memory group matches the given grade.
+        """
+        return any(item.grade == grade.value for item in self._items)
+
 
 class GetGroup(ports.GetGroup):
     """

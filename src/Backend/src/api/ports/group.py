@@ -67,6 +67,12 @@ class GroupRepository(abc.ABC):
         :param group_ids: parameter with array of ids.
         """
 
+    @abc.abstractmethod
+    async def has_groups_for_grade(self, grade: models.Grades) -> bool:
+        """
+        Return True if at least one group is associated with the given grade.
+        """
+
 
 class GetGroup(abc.ABC):
     """

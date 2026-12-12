@@ -9,6 +9,8 @@ import uuid
 import pytest
 import sqlalchemy as sa
 from api import dependencies, models
+from api.adapters.memory import group as memory_group
+from api.adapters.memory import unit_of_work as memory_uow
 from api.typings import SessionFactory
 from httpx import AsyncClient
 from passlib import context
@@ -349,4 +351,178 @@ async def test_available_grades_deduplicates_filters_non_canonical_and_orders(
         }
     finally:
         await _clear_all_groups(session_factory)
+
+
+@pytest.mark.asyncio
+async def test_create_exam_rejects_grade_without_groups_before_stt(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /api/v1/exams returns 422 grade_without_groups before calling STT."""
+    await _clear_all_groups(session_factory)
+    stt_calls: list[tuple[typing.Any, ...]] = []
+
+    def _fail_if_stt_called(*args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+        stt_calls.append((args, kwargs))
+        raise AssertionError("get_speech_to_text must not be called on 422 rejection")
+
+    monkeypatch.setattr(dependencies, "get_speech_to_text", _fail_if_stt_called)
+
+    payload = _sample_exam_payload(grade=models.Grades.FOURTH_FUND.value)
+    resp = await client.post("/api/v1/exams", json=payload)
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["code"] == "grade_without_groups"
+    assert stt_calls == []
+
+
+@pytest.mark.asyncio
+async def test_patch_exam_rejects_changing_to_grade_without_groups_before_stt(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PATCH rejects switching to a classless grade before STT and accepts active."""
+    await _clear_all_groups(session_factory)
+    try:
+        fake_speech = _FakeSpeechV1()
+        monkeypatch.setattr(
+            dependencies,
+            "get_speech_to_text",
+            lambda *_args, **_kwargs: fake_speech,
+        )
+        await _create_group_for_series_name(
+            session_factory, models.Grades.FIRST_FUND.value
+        )
+        await _create_group_for_series_name(
+            session_factory, models.Grades.SECOND_FUND.value
+        )
+
+        create_payload = _sample_exam_payload(grade=models.Grades.FIRST_FUND.value)
+        r_create = await client.post("/api/v1/exams", json=create_payload)
+        assert r_create.status_code == 200
+        exam_id = r_create.json()["id"]
+
+        # Switch STT stub to strict fail-if-called for the rejected PATCH
+        stt_calls: list[tuple[typing.Any, ...]] = []
+
+        def _fail_if_stt_called(
+            *args: typing.Any, **kwargs: typing.Any
+        ) -> typing.Any:
+            stt_calls.append((args, kwargs))
+            raise AssertionError("get_speech_to_text must not be called on 422 PATCH")
+
+        monkeypatch.setattr(dependencies, "get_speech_to_text", _fail_if_stt_called)
+
+        bad_patch = _sample_exam_payload(
+            grade=models.Grades.NINETH_FUND.value,
+            name="Should Not Persist",
+        )
+        r_reject = await client.patch(f"/api/v1/exams/{exam_id}", json=bad_patch)
+        assert r_reject.status_code == 422
+        assert r_reject.json()["code"] == "grade_without_groups"
+        assert stt_calls == []
+        assert fake_speech.deleted_phrase_sets == []
+
+        # Changing to another grade that HAS a class succeeds
+        monkeypatch.setattr(
+            dependencies,
+            "get_speech_to_text",
+            lambda *_args, **_kwargs: fake_speech,
+        )
+        good_patch = _sample_exam_payload(
+            grade=models.Grades.SECOND_FUND.value,
+            name="Moved To Second Grade",
+        )
+        r_ok = await client.patch(f"/api/v1/exams/{exam_id}", json=good_patch)
+        assert r_ok.status_code == 200
+        assert r_ok.json()["grade"] == models.Grades.SECOND_FUND.value
+        assert r_ok.json()["name"] == "Moved To Second Grade"
+    finally:
+        await _clear_all_groups(session_factory)
+
+
+@pytest.mark.asyncio
+async def test_patch_exam_preserves_legacy_grade_when_unchanged_or_omitted(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PATCH allows unchanged or omitted grade even after its classes are deleted."""
+    await _clear_all_groups(session_factory)
+    fake_speech = _FakeSpeechV1()
+    monkeypatch.setattr(
+        dependencies,
+        "get_speech_to_text",
+        lambda *_args, **_kwargs: fake_speech,
+    )
+    await _create_group_for_series_name(
+        session_factory, models.Grades.SIXTH_FUND.value
+    )
+    r_create = await client.post(
+        "/api/v1/exams",
+        json=_sample_exam_payload(grade=models.Grades.SIXTH_FUND.value),
+    )
+    assert r_create.status_code == 200
+    exam_id = r_create.json()["id"]
+
+    # Delete all groups so SIXTH_FUND is now a legacy grade with 0 classes
+    await _clear_all_groups(session_factory)
+
+    # 1. Explicit unchanged legacy grade succeeds
+    r_unchanged = await client.patch(
+        f"/api/v1/exams/{exam_id}",
+        json=_sample_exam_payload(
+            grade=models.Grades.SIXTH_FUND.value,
+            name="Edited Legacy Explicit",
+        ),
+    )
+    assert r_unchanged.status_code == 200
+    assert r_unchanged.json()["grade"] == models.Grades.SIXTH_FUND.value
+    assert r_unchanged.json()["name"] == "Edited Legacy Explicit"
+
+    # 2. Omitted grade & questions succeeds without 500 or STT client call
+    stt_calls: list[tuple[typing.Any, ...]] = []
+
+    def _fail_if_stt_called(*args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+        stt_calls.append((args, kwargs))
+        raise AssertionError("STT not needed when questions are omitted")
+
+    monkeypatch.setattr(dependencies, "get_speech_to_text", _fail_if_stt_called)
+    r_omitted = await client.patch(
+        f"/api/v1/exams/{exam_id}",
+        json={"name": "Edited Legacy Omitted"},
+    )
+    assert r_omitted.status_code == 200
+    assert r_omitted.json()["grade"] == models.Grades.SIXTH_FUND.value
+    assert r_omitted.json()["name"] == "Edited Legacy Omitted"
+    assert len(r_omitted.json()["questions"]) == 1
+    assert stt_calls == []
+
+
+@pytest.mark.asyncio
+async def test_memory_group_repository_has_groups_for_grade() -> None:
+    """memory.GroupRepository & memory.UnitOfWorkBuilder remain concrete."""
+    series = models.Series(name=models.Grades.FIRST_FUND.value, code="S1")
+    group = models.Group(
+        name="Turma A",
+        customer_id=None,
+        organization_id=uuid.uuid4(),
+        series_id=series.id,
+        shift_id=uuid.uuid4(),
+    )
+    group.series = series
+
+    repo = memory_group.GroupRepository(items=[group])
+    assert await repo.has_groups_for_grade(models.Grades.FIRST_FUND) is True
+    assert await repo.has_groups_for_grade(models.Grades.SECOND_FUND) is False
+
+    uow_builder = memory_uow.UnitOfWorkBuilder()
+    async with uow_builder() as uow:
+        assert (
+            await uow.group_repository.has_groups_for_grade(models.Grades.FIRST_FUND)
+            is False
+        )
+
 

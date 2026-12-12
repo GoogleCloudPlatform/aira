@@ -291,3 +291,16 @@ class CantEditExam(BaseError):
             "message": "Can't edit exam after start date.",
             "code": "cant_edit_after_start_date",
         }
+
+
+class GradeWithoutGroups(BaseError):
+    """
+    Error raised when creating or changing an exam to a grade without classes.
+    """
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 422,
+            "message": "There are no classes associated with the selected grade.",
+            "code": "grade_without_groups",
+        }

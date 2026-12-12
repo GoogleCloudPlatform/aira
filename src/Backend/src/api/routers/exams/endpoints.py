@@ -318,6 +318,8 @@ async def create(
     :param body: exam creation body.
     """
     async with uow_builder() as uow:
+        if not await uow.group_repository.has_groups_for_grade(body.grade):
+            raise errors.GradeWithoutGroups()
         question_list = []
         for question in body.questions:
             speech = dependencies.get_speech_to_text("v1", settings, storage)
@@ -375,33 +377,37 @@ async def update_exam(
     :param storage: Storage port.
     :param body: exam creation body.
     """
-    speech = dependencies.get_speech_to_text("v1", settings, storage)
     async with uow_builder() as uow:
         exam = await uow.exam_repository.get(exam_id=exam_id)
         if util.time_now() >= exam.start_date:
             raise errors.CantEditExam
-        body_data = body.dict()
-        body_data.pop("questions")
-        for q in exam.questions:
-            try:
-                await speech.delete_phrase_set(q.phrase_id)
-            except Exception as e:
-                logger.warning(f"Failed to delete phrase set {q.phrase_id}: {e}")
-        exam.questions.clear()
-        for question in body.questions:
-            phrase_id = await crud.build_question_phrase(question, speech)
-            exam.questions.append(
-                models.Question(
-                    name=question.name,
-                    data=question.data,
-                    formatted_data=question.formatted_data,
-                    phrase_id=phrase_id,
-                    type=question.type,
-                    order=question.order,
-                    answers=question.answers,
-                    theme=question.theme,
+        if body.grade is not None and body.grade != exam.grade:
+            if not await uow.group_repository.has_groups_for_grade(body.grade):
+                raise errors.GradeWithoutGroups()
+        body_data = body.dict(exclude_unset=True, exclude_none=True)
+        body_data.pop("questions", None)
+        if body.questions is not None:
+            speech = dependencies.get_speech_to_text("v1", settings, storage)
+            for q in exam.questions:
+                try:
+                    await speech.delete_phrase_set(q.phrase_id)
+                except Exception as e:
+                    logger.warning(f"Failed to delete phrase set {q.phrase_id}: {e}")
+            exam.questions.clear()
+            for question in body.questions:
+                phrase_id = await crud.build_question_phrase(question, speech)
+                exam.questions.append(
+                    models.Question(
+                        name=question.name,
+                        data=question.data,
+                        formatted_data=question.formatted_data,
+                        phrase_id=phrase_id,
+                        type=question.type,
+                        order=question.order,
+                        answers=question.answers,
+                        theme=question.theme,
+                    )
                 )
-            )
         for k, v in body_data.items():
             setattr(exam, k, v)
         await uow.commit()
