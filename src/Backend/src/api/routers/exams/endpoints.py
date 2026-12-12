@@ -5,6 +5,7 @@ Module containing all endpoints related to exam services
 # pylint: disable=unused-argument,redefined-outer-name
 from __future__ import annotations
 
+import collections
 import datetime
 import json
 import logging
@@ -83,12 +84,133 @@ async def list_available_grades(
     return schemas.AvailableExamGrades(items=grades)
 
 
+def _collect_existing_question_allowances(
+    existing_questions: list[models.Question] | None,
+) -> tuple[collections.Counter[models.QuestionTheme], collections.Counter[uuid.UUID]]:
+    allowed_legacy_themes: collections.Counter[models.QuestionTheme] = (
+        collections.Counter()
+    )
+    allowed_archived_ids: collections.Counter[uuid.UUID] = collections.Counter()
+    if existing_questions is None:
+        return allowed_legacy_themes, allowed_archived_ids
+    for existing in existing_questions:
+        if existing.type != models.QuestionType.SPECIFIC_KNOWLEDGE:
+            continue
+        if existing.reference_material_id is None and existing.theme is not None:
+            allowed_legacy_themes[existing.theme] += 1
+        elif existing.reference_material_id is not None:
+            allowed_archived_ids[existing.reference_material_id] += 1
+    return allowed_legacy_themes, allowed_archived_ids
+
+
+def _collect_requested_material_ids(
+    incoming_questions: list[schemas.Question],
+    *,
+    is_patch: bool,
+    allowed_legacy_themes: collections.Counter[models.QuestionTheme],
+) -> list[uuid.UUID]:
+    requested_ids: list[uuid.UUID] = []
+    for question in incoming_questions:
+        if question.type != models.QuestionType.SPECIFIC_KNOWLEDGE:
+            if question.reference_material_id is not None:
+                raise errors.ReferenceMaterialInvalidForQuestionType()
+            continue
+        if question.reference_material_id is not None:
+            requested_ids.append(question.reference_material_id)
+        elif (
+            is_patch
+            and question.theme is not None
+            and allowed_legacy_themes[question.theme] > 0
+        ):
+            allowed_legacy_themes[question.theme] -= 1
+        else:
+            raise errors.ReferenceMaterialRequired()
+    return requested_ids
+
+
+async def _validate_questions_reference_materials(
+    uow: ports.UnitOfWork,
+    incoming_questions: list[schemas.Question],
+    *,
+    existing_questions: list[models.Question] | None = None,
+) -> dict[uuid.UUID, models.ReferenceMaterial]:
+    """Validate Specific Knowledge reference_material_id rules strictly before STT."""
+    allowed_legacy_themes, allowed_archived_ids = _collect_existing_question_allowances(
+        existing_questions
+    )
+    requested_ids = _collect_requested_material_ids(
+        incoming_questions,
+        is_patch=existing_questions is not None,
+        allowed_legacy_themes=allowed_legacy_themes,
+    )
+    materials_map = await uow.reference_material_repository.get_many_by_ids(
+        requested_ids
+    )
+    for question in incoming_questions:
+        if (
+            question.type != models.QuestionType.SPECIFIC_KNOWLEDGE
+            or question.reference_material_id is None
+        ):
+            continue
+        material = materials_map.get(question.reference_material_id)
+        if material is None:
+            raise errors.ReferenceMaterialNotFound()
+        if material.status != models.ReferenceMaterialStatus.READY.value:
+            raise errors.ReferenceMaterialNotReady()
+        if material.archived_at is not None:
+            if allowed_archived_ids[material.id] > 0:
+                allowed_archived_ids[material.id] -= 1
+            else:
+                raise errors.ReferenceMaterialArchived()
+    return materials_map
+
+
+def _build_exam_get_response(
+    exam: models.Exam,
+    materials_map: dict[uuid.UUID, models.ReferenceMaterial],
+) -> schemas.ExamGet:
+    questions_out: list[schemas.QuestionAdminGet] = []
+    for q in exam.questions:
+        summary: schemas.ReferenceMaterialSummary | None = None
+        if q.reference_material_id is not None:
+            mat = materials_map.get(q.reference_material_id)
+            if mat is not None:
+                summary = schemas.ReferenceMaterialSummary.from_orm(mat)
+        questions_out.append(
+            schemas.QuestionAdminGet(
+                id=q.id,
+                name=q.name,
+                data=q.data,
+                formatted_data=q.formatted_data,
+                type=q.type,
+                theme=q.theme,
+                order=q.order,
+                answers=q.answers,
+                reference_material_id=q.reference_material_id,
+                reference_material=summary,
+            )
+        )
+    return schemas.ExamGet(
+        id=exam.id,
+        name=exam.name,
+        start_date=exam.start_date,
+        end_date=exam.end_date,
+        grade=exam.grade,
+        questions=questions_out,
+        created_at=exam.created_at,
+        updated_at=exam.updated_at,
+    )
+
+
 @router.get(
     "/{exam_id}",
     dependencies=[fastapi.Security(auth.get_token, scopes=["admin"])],
 )
 async def get(
     get_exam: ports.GetExam = fastapi_injector.Injected(ports.GetExam),
+    uow_builder: ports.UnitOfWorkBuilder = fastapi_injector.Injected(
+        ports.UnitOfWorkBuilder
+    ),
     session_manager: sess_mg.SessionManager = fastapi.Depends(
         dependencies.get_session_manager
     ),
@@ -107,7 +229,18 @@ async def get(
     if "admin" not in session.user.role.scopes:
         groups = [group.id for group in session.user.groups]
     exam = await get_exam(exam_id=exam_id, groups=groups)
-    return schemas.ExamGet.from_orm(exam)
+    material_ids = [
+        q.reference_material_id
+        for q in exam.questions
+        if q.reference_material_id is not None
+    ]
+    materials_map: dict[uuid.UUID, models.ReferenceMaterial] = {}
+    if material_ids:
+        async with uow_builder() as uow:
+            materials_map = await uow.reference_material_repository.get_many_by_ids(
+                material_ids
+            )
+    return _build_exam_get_response(exam, materials_map)
 
 
 async def _resolve_authorized_exam_groups(
@@ -255,7 +388,9 @@ async def get_user_exam(
         try:
             platform_language = await get_platform_language()
         except Exception:
-            logger.warning("Failed to resolve platform language; falling back to pt-BR.")
+            logger.warning(
+                "Failed to resolve platform language; falling back to pt-BR."
+            )
         try:
             rubric = await get_pedagogical_rubric(
                 grade=exam.grade, language=platform_language
@@ -323,6 +458,9 @@ async def create(
     async with uow_builder() as uow:
         if not await uow.group_repository.has_groups_for_grade(body.grade):
             raise errors.GradeWithoutGroups()
+        materials_map = await _validate_questions_reference_materials(
+            uow, body.questions, existing_questions=None
+        )
         question_list = []
         speech = (
             dependencies.get_speech_to_text("v1", settings, storage)
@@ -332,6 +470,9 @@ async def create(
         for question in body.questions:
             assert speech is not None
             phrase_id = await crud.build_question_phrase(question, speech)
+            effective_theme = (
+                None if question.reference_material_id is not None else question.theme
+            )
             question_list.append(
                 models.Question(
                     name=question.name,
@@ -341,7 +482,8 @@ async def create(
                     type=question.type,
                     order=question.order,
                     answers=question.answers,
-                    theme=question.theme,
+                    theme=effective_theme,
+                    reference_material_id=question.reference_material_id,
                 )
             )
         exam = models.Exam(
@@ -358,7 +500,64 @@ async def create(
         #     schemas.SendEmailMessage(grade=body.grade),
         #     topic=settings.get("pubsub_send_email_topic"),
         # )
-    return schemas.ExamGet.from_orm(exam_model)
+    return _build_exam_get_response(exam_model, materials_map)
+
+
+def _ensure_valid_exam_dates(
+    effective_start: datetime.datetime,
+    effective_end: datetime.datetime,
+) -> None:
+    start_utc = (
+        effective_start.replace(tzinfo=datetime.UTC)
+        if effective_start.tzinfo is None
+        else effective_start.astimezone(datetime.UTC)
+    )
+    end_utc = (
+        effective_end.replace(tzinfo=datetime.UTC)
+        if effective_end.tzinfo is None
+        else effective_end.astimezone(datetime.UTC)
+    )
+    if start_utc > end_utc:
+        raise errors.StartDateError()
+
+
+async def _replace_exam_questions(
+    exam: models.Exam,
+    new_questions: list[schemas.Question],
+    settings: typings.Settings,
+    storage: ports.Storage,
+) -> None:
+    if not (exam.questions or new_questions):
+        return
+    speech = dependencies.get_speech_to_text("v1", settings, storage)
+    for q in exam.questions:
+        try:
+            await speech.delete_phrase_set(q.phrase_id)
+        except Exception as e:
+            logger.warning(
+                "Failed to delete phrase set %s (%s)",
+                q.phrase_id,
+                type(e).__name__,
+            )
+    exam.questions.clear()
+    for question in new_questions:
+        phrase_id = await crud.build_question_phrase(question, speech)
+        effective_theme = (
+            None if question.reference_material_id is not None else question.theme
+        )
+        exam.questions.append(
+            models.Question(
+                name=question.name,
+                data=question.data,
+                formatted_data=question.formatted_data,
+                phrase_id=phrase_id,
+                type=question.type,
+                order=question.order,
+                answers=question.answers,
+                theme=effective_theme,
+                reference_material_id=question.reference_material_id,
+            )
+        )
 
 
 @router.patch(
@@ -389,48 +588,31 @@ async def update_exam(
         exam = await uow.exam_repository.get(exam_id=exam_id)
         if util.time_now() >= exam.start_date:
             raise errors.CantEditExam
-        if body.grade is not None and body.grade != exam.grade:
-            if not await uow.group_repository.has_groups_for_grade(body.grade):
-                raise errors.GradeWithoutGroups()
-        effective_start = body.start_date or exam.start_date
-        effective_end = body.end_date or exam.end_date
-        start_utc = (
-            effective_start.replace(tzinfo=datetime.UTC)
-            if effective_start.tzinfo is None
-            else effective_start.astimezone(datetime.UTC)
+        if (
+            body.grade is not None
+            and body.grade != exam.grade
+            and not await uow.group_repository.has_groups_for_grade(body.grade)
+        ):
+            raise errors.GradeWithoutGroups()
+        _ensure_valid_exam_dates(
+            body.start_date or exam.start_date,
+            body.end_date or exam.end_date,
         )
-        end_utc = (
-            effective_end.replace(tzinfo=datetime.UTC)
-            if effective_end.tzinfo is None
-            else effective_end.astimezone(datetime.UTC)
-        )
-        if start_utc > end_utc:
-            raise errors.StartDateError()
-        if body.questions is not None and (exam.questions or body.questions):
-            speech = dependencies.get_speech_to_text("v1", settings, storage)
-            for q in exam.questions:
-                try:
-                    await speech.delete_phrase_set(q.phrase_id)
-                except Exception as e:
-                    logger.warning(
-                        "Failed to delete phrase set %s (%s)",
-                        q.phrase_id,
-                        type(e).__name__,
-                    )
-            exam.questions.clear()
-            for question in body.questions:
-                phrase_id = await crud.build_question_phrase(question, speech)
-                exam.questions.append(
-                    models.Question(
-                        name=question.name,
-                        data=question.data,
-                        formatted_data=question.formatted_data,
-                        phrase_id=phrase_id,
-                        type=question.type,
-                        order=question.order,
-                        answers=question.answers,
-                        theme=question.theme,
-                    )
+        materials_map: dict[uuid.UUID, models.ReferenceMaterial] = {}
+        if body.questions is not None:
+            materials_map = await _validate_questions_reference_materials(
+                uow, body.questions, existing_questions=list(exam.questions)
+            )
+            await _replace_exam_questions(exam, body.questions, settings, storage)
+        else:
+            existing_ids = [
+                q.reference_material_id
+                for q in exam.questions
+                if q.reference_material_id is not None
+            ]
+            if existing_ids:
+                materials_map = await uow.reference_material_repository.get_many_by_ids(
+                    existing_ids
                 )
         if body.name is not None:
             exam.name = body.name
@@ -442,4 +624,4 @@ async def update_exam(
             exam.end_date = body.end_date
         await uow.commit()
 
-    return schemas.ExamGet.from_orm(exam)
+    return _build_exam_get_response(exam, materials_map)

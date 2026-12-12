@@ -231,7 +231,8 @@ class GenerateQuestion(pydantic.BaseModel):
     user_input: str | None = pydantic.Field(default=None, max_length=4000)
     text_data: str | None = pydantic.Field(default=None, max_length=12000)
     block_questions: list[str] | None = pydantic.Field(default=None, max_items=100)
-    question_theme: models.QuestionTheme | None
+    question_theme: models.QuestionTheme | None = None
+    reference_material_id: uuid.UUID | None = None
     grade: models.Grades
 
 

@@ -9,7 +9,7 @@ from . import schemas
 
 
 async def build_question_phrase(
-    question: schemas.Question,
+    question: schemas.QuestionStudentBase,
     speech: ports.SpeechToText,
 ) -> str:
     """

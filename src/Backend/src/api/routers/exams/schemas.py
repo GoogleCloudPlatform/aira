@@ -12,9 +12,23 @@ import pydantic
 from api import errors, models, typings
 
 
-class Question(pydantic.BaseModel):
+class ReferenceMaterialSummary(pydantic.BaseModel):
+    """Lightweight admin-only Reference Material summary hydrated on ExamGet."""
+
+    id: uuid.UUID
+    title: str
+    status: str
+    source_type: str
+    content_type: str | None = None
+    archived_at: datetime.datetime | None = None
+
+    class Config:
+        orm_mode = True
+
+
+class QuestionStudentBase(pydantic.BaseModel):
     """
-    Base schema for questions.
+    Student-safe base schema for questions (never exposes Reference Material fields).
     """
 
     name: str = pydantic.Field(..., min_length=1, max_length=50)
@@ -35,9 +49,23 @@ class Question(pydantic.BaseModel):
         orm_mode = True
 
 
-class QuestionListStatusless(Question):
+class Question(QuestionStudentBase):
+    """Admin input schema for exam create/patch questions."""
+
+    reference_material_id: uuid.UUID | None = None
+
+
+class QuestionAdminGet(Question):
+    """Admin response schema for exam questions with lightweight material summary."""
+
+    id: uuid.UUID
+    reference_material: ReferenceMaterialSummary | None = None
+
+
+class QuestionListStatusless(QuestionStudentBase):
     """
-    Base schema for questions list.
+    Student-safe question schema without status
+    (inherited by QuestionList and QuestionWithResultData).
     """
 
     id: uuid.UUID
@@ -94,7 +122,7 @@ class ExamGet(Exam):
     Schema related to the Exam.
     """
 
-    questions: list[QuestionListStatusless]
+    questions: list[QuestionAdminGet]
     grade: models.Grades
     created_at: datetime.datetime
     updated_at: datetime.datetime

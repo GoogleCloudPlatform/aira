@@ -152,7 +152,9 @@ def levenshtein_distance_words(list_one: list[str], list_two: list[str]) -> int:
     return distances[-1][-1]
 
 
-def chunk_list(lst, chunk_size):
+def chunk_list(
+    lst: typing.Sequence[typing.Any], chunk_size: int
+) -> typing.Iterator[typing.Sequence[typing.Any]]:
     for i in range(0, len(lst), chunk_size):
         yield lst[i : i + chunk_size]
 
@@ -302,12 +304,45 @@ def _safe_remove_file(path: str | None) -> None:
             logger.warning("Failed to clean up temporary audio file.")
 
 
+async def _load_reference_material_text_for_grading(
+    get_reference_material: ports.GetReferenceMaterial,
+    question_type: models.QuestionType,
+    reference_material_id: uuid.UUID | None,
+) -> str | None:
+    if (
+        question_type != models.QuestionType.SPECIFIC_KNOWLEDGE
+        or reference_material_id is None
+    ):
+        return None
+    try:
+        material_entry = await get_reference_material(reference_material_id)
+        if (
+            material_entry is not None
+            and material_entry.material.status
+            == models.ReferenceMaterialStatus.READY.value
+            and material_entry.material.extracted_text
+            and material_entry.material.extracted_text.strip()
+        ):
+            return material_entry.material.extracted_text
+        logger.error(
+            "Reference material %s is missing or unready during grading.",
+            reference_material_id,
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed loading reference material %s during grading (%s).",
+            reference_material_id,
+            type(exc).__name__,
+        )
+    return None
+
+
 @router.post(
     "/_handle",
     response_model=None,
     dependencies=[fastapi.Security(auth.validate_pubsub_token)],
 )
-async def process(  # noqa: PLR0915
+async def process(  # noqa: PLR0912, PLR0915
     request: fastapi.Request,
     body: PubsubRequest = fastapi.Body(...),
     uow_builder: ports.UnitOfWorkBuilder = fastapi_injector.Injected(
@@ -330,6 +365,9 @@ async def process(  # noqa: PLR0915
     ),
     get_pedagogical_rubric: ports.GetPedagogicalRubric = fastapi_injector.Injected(
         ports.GetPedagogicalRubric
+    ),
+    get_reference_material: ports.GetReferenceMaterial = fastapi_injector.Injected(
+        ports.GetReferenceMaterial
     ),
 ) -> fastapi.Response:
     """
@@ -367,6 +405,17 @@ async def process(  # noqa: PLR0915
         authoritative_question_type = authoritative_question.type
         authoritative_question_text = authoritative_question.data
         authoritative_question_theme = authoritative_question.theme
+        authoritative_reference_material_id = (
+            authoritative_question.reference_material_id
+        )
+
+    authoritative_reference_material_text = (
+        await _load_reference_material_text_for_grading(
+            get_reference_material,
+            authoritative_question_type,
+            authoritative_reference_material_id,
+        )
+    )
 
     from api.domain.pedagogical_rubrics import (
         PedagogicalRubricData,
@@ -446,12 +495,26 @@ async def process(  # noqa: PLR0915
                 ai_feedback = prompt_safety.get_injection_fallback(
                     platform_language.value
                 )
+            elif (
+                authoritative_question_type == models.QuestionType.SPECIFIC_KNOWLEDGE
+                and authoritative_reference_material_text is None
+                and authoritative_question_theme is None
+            ):
+                logger.error(
+                    "Skipping AI evaluation: no grounding material or legacy theme.",
+                    extra={"result_id": str(data.result_id)},
+                )
+                ai_is_correct = None
+                ai_feedback = prompt_safety.get_generic_evaluation_fallback(
+                    platform_language.value
+                )
             else:
                 raw_is_correct, raw_feedback = gen_ai.evaluate_test(
                     authoritative_question_type,
                     authoritative_question_text,
                     tts_words,
                     question_theme=authoritative_question_theme,
+                    reference_material_text=authoritative_reference_material_text,
                     rubric=active_rubric,
                     language=platform_language,
                 )
@@ -748,7 +811,10 @@ async def generate_multiple_choice(
     ),
     body: schemas.GenerateMultipleChoice = fastapi.Body(...),
 ) -> schemas.GeneratedMultipleChoice:
-    if not ((body.user_input and body.user_input.strip()) or (body.text_data and body.text_data.strip())):
+    if not (
+        (body.user_input and body.user_input.strip())
+        or (body.text_data and body.text_data.strip())
+    ):
         raise fastapi.HTTPException(
             status_code=400,
             detail="Invalid user_input and text_data.",
@@ -812,11 +878,31 @@ async def generate_question(
     get_pedagogical_rubric: ports.GetPedagogicalRubric = fastapi_injector.Injected(
         ports.GetPedagogicalRubric
     ),
+    get_reference_material: ports.GetReferenceMaterial = fastapi_injector.Injected(
+        ports.GetReferenceMaterial
+    ),
     body: schemas.GenerateQuestion = fastapi.Body(...),
 ) -> schemas.GeneratedQuestion:
+    reference_material_text: str | None = None
+    if body.question_type == models.QuestionType.SPECIFIC_KNOWLEDGE:
+        if body.reference_material_id is not None:
+            entry = await get_reference_material(body.reference_material_id)
+            if entry is None:
+                raise errors.ReferenceMaterialNotFound()
+            if (
+                entry.material.status != models.ReferenceMaterialStatus.READY.value
+                or not entry.material.extracted_text
+                or not entry.material.extracted_text.strip()
+            ):
+                raise errors.ReferenceMaterialNotReady()
+            reference_material_text = entry.material.extracted_text
+        elif body.question_theme is None:
+            raise errors.ReferenceMaterialRequired()
+
     if not (
         (body.user_input and body.user_input.strip())
         or body.question_theme
+        or body.reference_material_id
         or (body.text_data and body.text_data.strip())
     ):
         raise fastapi.HTTPException(
@@ -828,10 +914,13 @@ async def generate_question(
     return schemas.GeneratedQuestion(
         question=gen_ai.generate_question(
             body.question_type,
-            body.text_data,
+            None
+            if body.question_type == models.QuestionType.SPECIFIC_KNOWLEDGE
+            else body.text_data,
             body.user_input,
             body.block_questions,
-            body.question_theme,
+            None if reference_material_text is not None else body.question_theme,
+            reference_material_text=reference_material_text,
             rubric=rubric,
             language=language,
         ),
@@ -842,7 +931,7 @@ async def generate_question(
     "/sync",
     dependencies=[fastapi.Security(auth.validate_scheduler_token)],
 )
-async def sync_database(  # noqa: PLR0915
+async def sync_database(  # noqa: PLR0912, PLR0915
     uow_builder: ports.UnitOfWorkBuilder = fastapi_injector.Injected(
         ports.UnitOfWorkBuilder
     ),
