@@ -27,13 +27,15 @@ type TQuestionEditorWordsProps = {
     questions?: IQuestionEditor[];
     question: IQuestionEditor;
     maxLength: number;
+    preview?: boolean;
 }
 
-const QuestionsEditorWords : React.FC<TQuestionEditorWordsProps> = ({ question, maxLength }) => {
+const QuestionsEditorWords : React.FC<TQuestionEditorWordsProps> = ({ question, maxLength, preview = false }) => {
     const { loading } = useLoading()
     const [ quantity, setQuantity ] = useState<number>(0)
 
-    const {  handleWordsChange, generateWordsQuestion } = useQuestions()
+    const { handleWordsChange, generateWordsQuestion, selectedGrade } = useQuestions()
+    const hasGrade = Boolean(selectedGrade && selectedGrade.trim().length > 0)
 
     const t = useTranslations();
     const shouldDisplay = !isEmpty(question.data);
@@ -51,8 +53,22 @@ const QuestionsEditorWords : React.FC<TQuestionEditorWordsProps> = ({ question, 
     return  ( 
         <div className="flex flex-col gap-4">
             <div className='w-full flex flex-col lg:flex-row justify-end gap-2'>
-                <Input type='number' placeholder={t('form.exam.quantity')} onChange={(e)=> setQuantity(Number(e.target.value))} className='w-full lg:max-w-[185px] input-no-spinner'/>
-                <Button type="button" disabled={loading || quantity === 0} onClick={() => generateWordsQuestion(question, quantity)} className='flex items-center gap-2 w-full lg:max-w-[185px]'> 
+                <Input
+                    type='number'
+                    min={1}
+                    max={200}
+                    disabled={preview || loading || !hasGrade}
+                    placeholder={t('form.exam.quantity')}
+                    onChange={(e)=> setQuantity(Number(e.target.value))}
+                    className='w-full lg:max-w-[185px] input-no-spinner'
+                />
+                <Button
+                    type="button"
+                    disabled={preview || loading || !hasGrade || quantity < 1 || quantity > 200}
+                    title={!hasGrade ? t('form.exam.select_grade_first') : undefined}
+                    onClick={() => generateWordsQuestion(question, quantity)}
+                    className='flex items-center gap-2 w-full lg:max-w-[185px]'
+                > 
                     {loading ? (
                         <>
                             <LoaderCircle className={`animate-spin text-white`} size={20}/>
@@ -66,6 +82,11 @@ const QuestionsEditorWords : React.FC<TQuestionEditorWordsProps> = ({ question, 
                     )}
                 </Button>
             </div>
+            {!hasGrade && !preview && (
+                <p className="text-xs text-amber-700 dark:text-amber-300 text-right">
+                    {t('form.exam.select_grade_first')}
+                </p>
+            )}
             <Textarea
                 placeholder={t(`text-editor.editor.${question.name}`)}
                 value={question.data}
@@ -131,7 +152,7 @@ const QuestionsEditor: React.FC<TQuestionEditorProps> = ({ question, field, inde
     const question_type = question.type;
 
     if (question_type === QuestionType.Words || question_type === QuestionType.ComplexWords) {
-        return <QuestionsEditorWords question={question} maxLength={index === 1 ? 40 : 60} />
+        return <QuestionsEditorWords question={question} maxLength={index === 1 ? 40 : 60} preview={preview} />
     }
 
     if (question_type === QuestionType.Phrases) {

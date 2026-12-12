@@ -24,20 +24,22 @@ const api = axios.create({
 });
 
 const remakeRequest = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse | null> => {
-    const { method, url, data } = config;
+    const { method, url, data, params } = config;
 
     if (!method || !url) return null;
 
     try {
         switch (method.toUpperCase()) {
             case "GET":
-                return api.get(url).then(response => response);
+                return api.get(url, { params }).then(response => response);
             case "PATCH":
-                return api.patch(url, data).then(response => response);
+                return api.patch(url, data, { params }).then(response => response);
+            case "PUT":
+                return api.put(url, data, { params }).then(response => response);
             case "POST":
-                return api.post(url, data).then(response => response);
+                return api.post(url, data, { params }).then(response => response);
             case "DELETE":
-                return api.delete(url).then(response => response);
+                return api.delete(url, { params }).then(response => response);
             default:
                 return null;
         }
@@ -115,10 +117,10 @@ api.interceptors.response.use(
             setCookie('token', access_token);
             setCookie('refresh_token', refresh_token);
 
-            const data = await remakeRequest(config);
-            if (!data) Promise.reject();
+            const retryResponse = await remakeRequest(config);
+            if (!retryResponse) return Promise.reject(error);
 
-            return Promise.resolve();
+            return retryResponse;
         }
 
         if (status === 404) {

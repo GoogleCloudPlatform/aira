@@ -4,10 +4,10 @@ import { IGenerateMultipleChoiceQuestionResponse, IGenerateQuestionsResponse, IG
 import { ENDPOINT_PROCESSOR_GENERATE_MULTIPLE_CHOICE, ENDPOINT_PROCESSOR_GENERATE_QUESTION, ENDPOINT_PROCESSOR_GENERATE_TEXT, ENDPOINT_PROCESSOR_GENERATE_WORDS } from "@/constants/endpoints";
 import { QuestionTheme, QuestionType } from "@/constants/enums";
 
-export async function getWordsQuestion(qty_words: number, words: string[], question_type: QuestionType) : Promise<IGenerateWordsQuestionResponse> {
+export async function getWordsQuestion(qty_words: number, words: string[], question_type: QuestionType, grade: string) : Promise<IGenerateWordsQuestionResponse> {
     return new Promise<IGenerateWordsQuestionResponse>(async (resolve, reject) => {
         try {
-            await api.post(ENDPOINT_PROCESSOR_GENERATE_WORDS, { qty_words, words, question_type }).then(response => {
+            await api.post(ENDPOINT_PROCESSOR_GENERATE_WORDS, { qty_words, words, question_type, grade }).then(response => {
                 resolve(response.data);
             });
         } catch (e) {
@@ -18,10 +18,10 @@ export async function getWordsQuestion(qty_words: number, words: string[], quest
     });
 }
 
-export async function getTextQuestion(subject?: string) : Promise<string> {
+export async function getTextQuestion(subject: string | undefined, grade: string) : Promise<string> {
     return new Promise<string>(async (resolve, reject) => {
         try {
-            const url = getURL(ENDPOINT_PROCESSOR_GENERATE_TEXT, { subject: subject ? subject : '' });
+            const url = getURL(ENDPOINT_PROCESSOR_GENERATE_TEXT, { subject: subject ? subject : '', grade });
             await api.get(url).then(response => {
                 resolve(response.data);
             });
@@ -33,10 +33,10 @@ export async function getTextQuestion(subject?: string) : Promise<string> {
     });
 }
 
-export async function getMultipleChoiceQuestion(qty_options: number, user_input: string, text_data: string, block_questions: string[] | null) : Promise<IGenerateMultipleChoiceQuestionResponse> {
+export async function getMultipleChoiceQuestion(qty_options: number, user_input: string, text_data: string, block_questions: string[] | null, grade: string) : Promise<IGenerateMultipleChoiceQuestionResponse> {
     return new Promise<IGenerateMultipleChoiceQuestionResponse>(async (resolve, reject) => {
         try {
-            await api.post(ENDPOINT_PROCESSOR_GENERATE_MULTIPLE_CHOICE, { qty_options, user_input, text_data, block_questions }).then(response => {
+            await api.post(ENDPOINT_PROCESSOR_GENERATE_MULTIPLE_CHOICE, { qty_options, user_input, text_data, block_questions, grade }).then(response => {
                 resolve(response.data);
             });
         } catch (e) {
@@ -47,10 +47,10 @@ export async function getMultipleChoiceQuestion(qty_options: number, user_input:
     });
 }
 
-export async function getQuestions(question_type: string, user_input: string, text_data: string, block_questions: string[] | null, theme: QuestionTheme | null) : Promise<IGenerateQuestionsResponse> {
+export async function getQuestions(question_type: string, user_input: string, text_data: string, block_questions: string[] | null, theme: QuestionTheme | null, grade: string) : Promise<IGenerateQuestionsResponse> {
     return new Promise<IGenerateQuestionsResponse>(async (resolve, reject) => {
         try {
-            await api.post(ENDPOINT_PROCESSOR_GENERATE_QUESTION, { question_type, user_input, text_data, block_questions, question_theme: theme }).then(response => {
+            await api.post(ENDPOINT_PROCESSOR_GENERATE_QUESTION, { question_type, user_input, text_data, block_questions, question_theme: theme, grade }).then(response => {
                 resolve(response.data);
             });
         } catch (e) {

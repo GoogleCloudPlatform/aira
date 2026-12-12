@@ -2,7 +2,11 @@ import { z } from "zod";
 import { isEmpty } from "lodash";
 import { addDays } from "date-fns";
 import { IAnswer } from "@/interfaces/question";
-import { QuestionTheme, QuestionType, THIRD_HIGH_SCHOOL } from "@/constants/enums";
+import { ENUM_GRADE, QuestionTheme, QuestionType } from "@/constants/enums";
+
+const GradeEnumSchema = z.enum(ENUM_GRADE as [string, ...string[]], {
+    errorMap: () => ({ message: "toast.errors.form.required_field" })
+});
 
 export const SchemaQuestionsCreation = z.object({
     order: z.number(),
@@ -40,8 +44,8 @@ export const SchemaQuestionsEdition = z.object({
 
 export const SchemaCreateExam = z.object({
     name: z.string().min(1, { message: "toast.errors.form.required_field" }),
+    grade: GradeEnumSchema,
     questions: z.array(SchemaQuestionsCreation),
-    grade: z.string().min(1, { message: "toast.errors.form.required_field" }),
     start_date: z.date(),
     end_date: z.date(),
 }).superRefine((data, ctx) => {
@@ -116,8 +120,8 @@ export const SchemaCreateExam = z.object({
 export const SchemaEditExam = z.object({
     id: z.string().uuid(),
     name: z.string().min(1, { message: "toast.errors.form.required_field" }),
+    grade: GradeEnumSchema,
     questions: z.array(SchemaQuestionsEdition),
-    grade: z.string().min(1, { message: "toast.errors.form.required_field" }),
     start_date: z.date(),
     end_date: z.date(),
 }).superRefine((data, ctx) => {
@@ -193,8 +197,8 @@ export const SchemaEditExam = z.object({
 
 export const SchemaCreateExamDefaultValues : z.infer<typeof SchemaCreateExam> = {
     name: '',
+    grade: '',
     questions: [],
-    grade: THIRD_HIGH_SCHOOL,
     start_date: addDays(new Date(), 1),
     end_date: addDays(new Date(), 8),
 }
@@ -202,8 +206,8 @@ export const SchemaCreateExamDefaultValues : z.infer<typeof SchemaCreateExam> = 
 export const SchemaEditExamDefaultValues : z.infer<typeof SchemaEditExam> & { id: string, created_at: string, updated_at: string } = {
     id: '',
     name: '',
+    grade: '',
     questions: [],
-    grade: THIRD_HIGH_SCHOOL,
     start_date: addDays(new Date(), 1),
     end_date: addDays(new Date(), 8),
     created_at: '',

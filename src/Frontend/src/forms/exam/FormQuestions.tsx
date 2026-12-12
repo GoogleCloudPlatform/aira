@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { useWatch } from 'react-hook-form'
 import { FormControl, FormField, FormItem, FormLabel } from '@/components/ui/form'
 import { QuestionTheme, QuestionType } from '@/constants/enums'
 import { useTranslations } from 'next-intl'
@@ -18,12 +19,13 @@ const FormQuestions: React.FC<IFormQuestions> = ({ isEditable = true, preview = 
     const [type, setType] = useState<QuestionType | 'proficiency'>('proficiency')
 
     const t = useTranslations()
-    const { form } = useQuestions()
+    const { form, selectedGrade } = useQuestions()
     const { loading } = useLoading()
 
     const { errors } = form.formState
 
-    const questions = form.watch('questions')
+    const questions: IQuestionEditor[] = useWatch({ control: form.control, name: 'questions' }) ?? []
+    const hasGrade = Boolean(selectedGrade && selectedGrade.trim().length > 0)
     
     const industryAreasQuestions = questions.filter((question: IQuestionEditor) => question.type === QuestionType.IndustryAreas)
     const lastTheme = industryAreasQuestions.length > 0 ? industryAreasQuestions[industryAreasQuestions.length - 1].theme : QuestionTheme.MonicaAguaBoa
@@ -102,33 +104,41 @@ const FormQuestions: React.FC<IFormQuestions> = ({ isEditable = true, preview = 
                             <div className="flex flex-col gap-1 w-full max-[300px]">
                                 {field.value.length === 0 ? (
                                     <div className='text-center text-sm text-gray-500 w-full px-4 py-2 border border-dashed border-gray-300 rounded-md'>
-                                        {t('form.exam.select_question_type')}
+                                        {hasGrade ? t('form.exam.select_question_type') : t('form.exam.select_grade_first')}
                                     </div>
                                 ) : field.value.map((question: IQuestionEditor, index: number) => (
                                     <QuestionDialog key={index} question={question} field={field} index={index} isEditable={isEditable} preview={preview} />
                                 ))} 
 
                                 {!preview && (
-                                    <div className="w-full flex justify-between items-center gap-2 my-2">
-                                        <Select 
-                                            onValueChange={(value) => setType(value as QuestionType)} 
-                                            value={type}
-                                        >
-                                            <SelectTrigger>
-                                                <SelectValue placeholder={t('form.exam.question_type')} />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectGroup>
-                                                    {options.map(value => 
-                                                        <SelectItem key={value} value={value}>
-                                                            {t(`form.exam.${value}`)}
-                                                        </SelectItem>
-                                                    )}
-                                                </SelectGroup>
-                                            </SelectContent>
-                                        </Select>
+                                    <div className="w-full flex flex-col gap-1 my-2">
+                                        {!hasGrade && field.value.length > 0 && (
+                                            <p className="text-xs text-amber-700 dark:text-amber-300">
+                                                {t('form.exam.select_grade_first')}
+                                            </p>
+                                        )}
+                                        <div className="w-full flex justify-between items-center gap-2">
+                                            <Select 
+                                                onValueChange={(value) => setType(value as QuestionType)} 
+                                                value={type}
+                                                disabled={loading || preview || !isEditable || !hasGrade}
+                                            >
+                                                <SelectTrigger>
+                                                    <SelectValue placeholder={t('form.exam.question_type')} />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectGroup>
+                                                        {options.map(value => 
+                                                            <SelectItem key={value} value={value}>
+                                                                {t(`form.exam.${value}`)}
+                                                            </SelectItem>
+                                                        )}
+                                                    </SelectGroup>
+                                                </SelectContent>
+                                            </Select>
 
-                                        <Button disabled={loading || preview} type="button" onClick={handleAddQuestion}>{t('form.exam.add_question')}</Button>
+                                            <Button disabled={loading || preview || !isEditable || !hasGrade} type="button" onClick={handleAddQuestion}>{t('form.exam.add_question')}</Button>
+                                        </div>
                                     </div>
                                 )}
                             </div>

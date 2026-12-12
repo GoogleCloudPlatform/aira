@@ -136,7 +136,9 @@
                 "create_city": "Erro ao criar Cidade, por favor tente novamente.",
                 "edit_city": "Erro ao editar Cidade, por favor tente novamente.",
                 "delete_city": "Erro ao excluir Cidade, por favor tente novamente.",
-                "action_failed": "Ação falhou, por favor tente novamente."
+                "action_failed": "Ação falhou, por favor tente novamente.",
+                "generate_question": "Não foi possível gerar o conteúdo da questão. Tente novamente.",
+                "select_grade_first": "Selecione uma série antes de gerar questões."
             },
             "exam": {
                 "error_record": "Não foi possível gravar",
@@ -146,6 +148,9 @@
             }
         },
         "warnings": {
+            "form": {
+                "exam_grade_changed": "Série de destino alterada. As questões existentes não foram regeradas automaticamente."
+            },
             "search": {
                 "warning_fill_search": "Necessário pelo menos 3 caracteres",
                 "warning_no_organizations": "Nenhuma escola encontrada",

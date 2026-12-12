@@ -61,7 +61,8 @@ const TextEditor: React.FC<TextEditorProps> = ({
     
     const { loading } = useLoading()
 
-    const { handlePhrasesChange, handleMultipleChoiceChange, generateTextQuestion, generateMultipleChoiceQuestion, generateQuestions, useReference } = useQuestions()
+    const { handlePhrasesChange, handleMultipleChoiceChange, generateTextQuestion, generateMultipleChoiceQuestion, generateQuestions, useReference, selectedGrade } = useQuestions()
+    const hasGrade = Boolean(selectedGrade && selectedGrade.trim().length > 0)
     
     const saveTextPlugin = createPluginFactory({
         key: '',
@@ -170,7 +171,7 @@ const TextEditor: React.FC<TextEditorProps> = ({
     }
 
     const handleDisableButton = ()=>{
-        if (preview) {
+        if (preview || !hasGrade) {
             return true
         }
 
@@ -186,27 +187,34 @@ const TextEditor: React.FC<TextEditorProps> = ({
     return (
         <>  
             {questionType && (
-                <div className='w-full flex flex-col lg:flex-row justify-end gap-2'>
-                    <Input 
-                        type='text' 
-                        disabled={preview} 
-                        placeholder={t('input.reference', { question_type: t(`input.${questionType}`) })} 
-                        value={subject} 
-                        onChange={(e)=> setSubject(e.target.value)} className='w-full input-no-spinner'
-                    />
-                    <Button type="button" disabled={disableButton} onClick={handleGenerateQuestion} className='flex items-center gap-2 w-full lg:max-w-[200px]'> 
-                        {loading ? (
-                            <>
-                                <LoaderCircle className={`animate-spin text-white`} size={20}/>
-                                {t('button.loading')}
-                            </>
-                        ) : (
-                            <>
-                                <Sparkles size={16} /> 
-                                {t('button.generate_text')}
-                            </>
-                        )}
-                    </Button>
+                <div className='w-full flex flex-col gap-1'>
+                    <div className='w-full flex flex-col lg:flex-row justify-end gap-2'>
+                        <Input 
+                            type='text' 
+                            disabled={preview || !hasGrade} 
+                            placeholder={t('input.reference', { question_type: t(`input.${questionType}`) })} 
+                            value={subject} 
+                            onChange={(e)=> setSubject(e.target.value)} className='w-full input-no-spinner'
+                        />
+                        <Button type="button" disabled={disableButton} title={!hasGrade ? t('button.select_grade_first') : undefined} onClick={handleGenerateQuestion} className='flex items-center gap-2 w-full lg:max-w-[200px]'> 
+                            {loading ? (
+                                <>
+                                    <LoaderCircle className={`animate-spin text-white`} size={20}/>
+                                    {t('button.loading')}
+                                </>
+                            ) : (
+                                <>
+                                    <Sparkles size={16} /> 
+                                    {t('button.generate_text')}
+                                </>
+                            )}
+                        </Button>
+                    </div>
+                    {!hasGrade && !preview && (
+                        <p className="text-xs text-amber-700 dark:text-amber-300 text-right">
+                            {t('button.select_grade_first')}
+                        </p>
+                    )}
                 </div>
             )}
 

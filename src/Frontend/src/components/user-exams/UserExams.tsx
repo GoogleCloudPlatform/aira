@@ -21,8 +21,7 @@ import { SchemaCreateExam, SchemaCreateExamDefaultValues, SchemaEditExam } from 
 
 import Search from "../search/Search";
 import SkeletonExams from "../skeletons/SkeletonExams";
-import FormCreateExam from "@/forms/exam/FormCreateExam";
-import FormEditExam from "@/forms/exam/FormEditExam";
+import ExamFormHandler from "@/forms/exam/ExamFormHandler";
 import { ActionTable  } from "@/components";
 import { Button } from "../ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../ui/sheet";
@@ -211,9 +210,7 @@ const UserExams : React.FC<TUserExams> = ({ user_id }) => {
                         null
                     }
                     <div className="py-5">
-                        {options.mode === MODE_CREATE && <FormCreateExam formData={options.formData} setOpen={setOpenSheet} />}
-                        {options.mode === MODE_VIEW && <FormEditExam {...options} setOpen={setOpenSheet} preview />}
-                        {options.mode === MODE_EDIT && <FormEditExam {...options} setOpen={setOpenSheet} />}
+                        <ExamFormHandler key={options.mode} options={options} setOpen={setOpenSheet} />
                     </div>
                 </SheetContent>
             </Sheet>

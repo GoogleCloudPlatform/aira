@@ -2,7 +2,7 @@ import { SCOPE_ADMIN, SCOPE_EDUCATOR, SCOPE_USER } from "./rbac";
 
 export const FIRST_ELEMENTARY_SCHOOL = '1º Ano';
 export const SECOND_ELEMENTARY_SCHOOL = '2º Ano';
-export const THIRD_ELEMENTARY_SCHOOL = '3ª Ano';
+export const THIRD_ELEMENTARY_SCHOOL = '3º Ano';
 export const FOURTH_ELEMENTARY_SCHOOL = '4º Ano';
 export const FIFTH_ELEMENTARY_SCHOOL = '5º Ano';
 export const SIXTH_ELEMENTARY_SCHOOL = '6º Ano';

@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { useParams } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { useWatch } from "react-hook-form";
 import { z } from "zod";
 import { ptBR, enUS, es } from "date-fns/locale";
 import { TFormCreateProps } from "@/interfaces/component";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { createExam } from "@/services/exam";
 import { getFormattedDate } from "@/utils";
-import { getSeries } from "@/services/series";
 
 import QuestionPreview from "@/components/question-preview/QuestionsPreview";
 import { Button } from "@/components/ui/button";
@@ -31,22 +31,18 @@ import { ENUM_GRADE_OPTIONS } from "@/constants/enums";
 
 const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
     const [startDate, setStartDate] = useState<Date>(new Date());
+    const [gradeChangedWarning, setGradeChangedWarning] = useState<boolean>(false);
     const { loading, setLoading } = useLoading()
 
     const t = useTranslations();
     const { locale } = useParams();
     const queryClient = useQueryClient();
 
-    const { data: seriesData } = useQuery({
-        queryKey: ['series'],
-        queryFn: () => getSeries(),
-    });
-
     const { form, resetForm } = useQuestions()
 
     const { errors } = form.formState
 
-    const { questions } = form.watch('questions')
+    const questions: IQuestion[] = useWatch({ control: form.control, name: 'questions' }) ?? [];
 
     const onSubmit = async (values: z.infer<typeof SchemaCreateExam>) => {
         setLoading(true)
@@ -138,33 +134,51 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
                 <FormField
                     control={form.control}
                     name={fieldName as any}
-                    render={({ field }) => (
-                        <FormItem className="space-y-2">
-                            <FormLabel>{t(`form.exam.create.${field.name}`)}</FormLabel>
-                            <Select
-                                onValueChange={field.onChange}
-                                defaultValue={field.value}
-                                value={field.value}
-                                disabled={field.disabled}
-                            >
-                                <FormControl>
-                                    <SelectTrigger>
-                                        <SelectValue placeholder={t(`form.exam.create.${field.name}`)} />
-                                    </SelectTrigger>
-                                </FormControl>
-                                <SelectContent>
-                                    {seriesData?.items?.map((option: any, index: number) => (
-                                        <SelectItem key={index} value={option.name}>
-                                            {option.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <FormMessage />
-                        </FormItem>
-                    )}
+                    render={({ field }) => {
+                        const handleGradeChange = (nextGrade: string) => {
+                            const prevGrade = form.getValues('grade');
+                            if (prevGrade && nextGrade !== prevGrade && questions.length > 0) {
+                                setGradeChangedWarning(true);
+                                toast.warning(t('toast.warnings.form.exam_grade_changed'));
+                            }
+                            field.onChange(nextGrade);
+                        };
+
+                        return (
+                            <FormItem className="space-y-2">
+                                <FormLabel>{t(`form.exam.create.${field.name}`)}</FormLabel>
+                                <Select
+                                    onValueChange={handleGradeChange}
+                                    value={field.value || ''}
+                                    disabled={field.disabled}
+                                >
+                                    <FormControl>
+                                        <SelectTrigger>
+                                            <SelectValue placeholder={t('form.exam.create.grade_placeholder')} />
+                                        </SelectTrigger>
+                                    </FormControl>
+                                    <SelectContent>
+                                        {ENUM_GRADE_OPTIONS.map((option) => (
+                                            <SelectItem key={option.value} value={option.value}>
+                                                {option.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                {gradeChangedWarning && (
+                                    <div
+                                        role="alert"
+                                        className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                                    >
+                                        {t('form.exam.grade_changed_warning')}
+                                    </div>
+                                )}
+                                <FormMessage />
+                            </FormItem>
+                        );
+                    }}
                 />
-            )  
+            )
         }
 
         if (['start_date', 'end_date'].includes(fieldName)) {

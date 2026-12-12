@@ -39,7 +39,8 @@
         },
         "button": {
             "generate_text": "Gerar",
-            "loading": "Carregando..."
+            "loading": "Carregando...",
+            "select_grade_first": "Selecione uma série primeiro para gerar conteúdo"
         },
         "input": {
             "reference": "Insira aqui o tema da questão de {question_type}",

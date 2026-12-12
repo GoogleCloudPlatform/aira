@@ -1,7 +1,9 @@
 import React, { createContext, ReactNode, useContext, useEffect, useState } from 'react';
-import { ControllerRenderProps, useController, useForm, UseFormReturn } from 'react-hook-form';
+import { ControllerRenderProps, useController, useForm, UseFormReturn, useWatch } from 'react-hook-form';
+import { useTranslations } from 'next-intl';
+import { toast } from 'react-toastify';
 
-import { IAnswer, IQuestion, IQuestionEditor } from '@/interfaces/question';
+import { IAnswer, IQuestionEditor } from '@/interfaces/question';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { SchemaCreateExam, SchemaCreateExamDefaultValues, SchemaEditExam, SchemaEditExamDefaultValues } from '@/forms/exam/schema';
@@ -9,7 +11,7 @@ import { useCrudStore } from '@/store/crud';
 import { ICrudStore } from '@/interfaces/store';
 import { TElement } from '@udecode/plate-common';
 import { useLoading } from './loading';
-import { QuestionTheme, QuestionType, THIRD_HIGH_SCHOOL } from '@/constants/enums';
+import { QuestionTheme, QuestionType } from '@/constants/enums';
 import { addDays } from 'date-fns';
 import { getMultipleChoiceQuestion, getQuestions, getTextQuestion, getWordsQuestion } from '@/services/questions';
 
@@ -21,6 +23,7 @@ type TQuestionsProvider = {
 interface IQuestionsContext {
     type: "create" | "edit" | "delete" | "import" | "view"
     form: UseFormReturn<any, any, undefined>
+    selectedGrade: string
     useReference: boolean
     setUseReference: (useReference: boolean) => void
     handleChangeQuestionType: (type: string, value: any, order: number) => void
@@ -48,12 +51,13 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
     const [ useReference, setUseReference ] = useState<boolean>(true)
     const { setCRUD, exam } : ICrudStore = useCrudStore();
     const { setLoading } = useLoading()
+    const t = useTranslations();
 
     const createForm = useForm<z.infer<typeof SchemaCreateExam>>({
         resolver: zodResolver(SchemaCreateExam),
         defaultValues: exam ? {
             ...exam,
-            grade: THIRD_HIGH_SCHOOL,
+            grade: '',
             start_date: addDays(new Date(), 1),
             end_date: addDays(new Date(), 8),
             questions: []
@@ -81,6 +85,7 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
     const form = getFormByType();
     const { control } = form;
     const { name, questions, grade, start_date, end_date } = form.getValues()
+    const selectedGrade: string = useWatch({ control: control as any, name: 'grade' }) ?? '';
 
     const { field } = useController<z.infer<typeof SchemaCreateExam>>({
         name: "questions",
@@ -106,7 +111,8 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
 
     const handleWordsChange = (text: string, type: string, order: number) => {
         const value = text.replace(/\s+/g, ' ');
-        const newQuestions : Array<IQuestionEditor> = Object.assign([], questions);
+        const currentQuestions: Array<IQuestionEditor> = (form.getValues().questions ?? []) as Array<IQuestionEditor>;
+        const newQuestions : Array<IQuestionEditor> = Object.assign([], currentQuestions);
         const newQuestion = newQuestions.find((q: IQuestionEditor) => q.type === type && q.order === order);
         if (!newQuestion) return;
         newQuestion.data = value;
@@ -115,7 +121,8 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
     }
 
     const handlePhrasesChange = async (value: { data: string; formatted_data: string }, type: string, order: number) => {
-        const newQuestions : Array<IQuestionEditor> = Object.assign([], questions);
+        const currentQuestions: Array<IQuestionEditor> = (form.getValues().questions ?? []) as Array<IQuestionEditor>;
+        const newQuestions : Array<IQuestionEditor> = Object.assign([], currentQuestions);
         const newQuestion = newQuestions.find((q: IQuestionEditor) => q.type === type && q.order === order);
         if (!newQuestion) return;
         
@@ -125,7 +132,8 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
     }
 
     const handleMultipleChoiceChange = (value: { data: string; formatted_data: string }, order: number) => {
-        const newQuestions : Array<IQuestionEditor> = Object.assign([], questions);
+        const currentQuestions: Array<IQuestionEditor> = (form.getValues().questions ?? []) as Array<IQuestionEditor>;
+        const newQuestions : Array<IQuestionEditor> = Object.assign([], currentQuestions);
         const newQuestion = newQuestions.find((q: IQuestionEditor) => q.order === order);
         if (!newQuestion) return;
 
@@ -135,7 +143,8 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
     }
 
     const handleAnswersChange = (answers :  IAnswer[], order: number) => {
-        const newQuestions : Array<IQuestionEditor> = Object.assign([], questions);
+        const currentQuestions: Array<IQuestionEditor> = (form.getValues().questions ?? []) as Array<IQuestionEditor>;
+        const newQuestions : Array<IQuestionEditor> = Object.assign([], currentQuestions);
         const newQuestion = newQuestions.find((q: IQuestionEditor) => q.order === order);
         if (!newQuestion) return;
         
@@ -154,23 +163,30 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
         return formattedText
     }
 
-    const generateWordsQuestion = async (question: IQuestionEditor, quantity: number)=>{
+    const generateWordsQuestion = async (question: IQuestionEditor, quantity: number) => {
+        const currentGrade: string = form.getValues().grade ?? '';
+        if (!currentGrade || !currentGrade.trim()) {
+            toast.error(t('toast.errors.form.select_grade_first'));
+            return;
+        }
+
         setLoading(true)
 
         let includedWords: string[] = []
+        const currentQuestions: Array<IQuestionEditor> = (form.getValues().questions ?? []) as Array<IQuestionEditor>;
 
-        const words = question.data.replace(/\s+/g, ' ').trim().split(" ");
+        const words = question.data
+            ? question.data.replace(/\s+/g, ' ').trim().split(" ").filter(Boolean)
+            : [];
 
-        if (questions) {
-            if (questions[0].data.length > 0) {
-                const questionWords = questions[0].data.replace(/\s+/g, ' ').trim().split(" ")
-                includedWords = [...questionWords ]
-            }
+        if (currentQuestions[0]?.data?.length > 0) {
+            const questionWords = currentQuestions[0].data.replace(/\s+/g, ' ').trim().split(" ").filter(Boolean)
+            includedWords = [...includedWords, ...questionWords]
+        }
 
-            if (questions[1].data.length > 0) {
-                const questionWords = questions[1].data.replace(/\s+/g, ' ').trim().split(" ")
-                includedWords = [...questionWords ]
-            }
+        if (currentQuestions[1]?.data?.length > 0) {
+            const questionWords = currentQuestions[1].data.replace(/\s+/g, ' ').trim().split(" ").filter(Boolean)
+            includedWords = [...includedWords, ...questionWords]
         }
         
         if (words.length > 0) {
@@ -178,22 +194,29 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
         }
 
         try {
-            const res = await getWordsQuestion(quantity, includedWords, question.type as QuestionType)
+            const res = await getWordsQuestion(quantity, includedWords, question.type as QuestionType, currentGrade)
             const resWords = res.words.join(" ")
 
             handleWordsChange(`${question.data}${question.data.length > 0 ? ' ' : ''}${resWords}`, question.type, question.order as number)
         } catch (error) {
             console.error(error)
+            toast.error(t('toast.errors.form.generate_question'))
         } finally {
             setLoading(false)
         }
     }
 
     const generateTextQuestion = async ({ subject, questionType, setInitialValue, setKey, initialValue, order }: { subject: string, questionType: string, setInitialValue: React.Dispatch<React.SetStateAction<TElement[]>>, setKey: React.Dispatch<React.SetStateAction<number>>, initialValue: TElement[], order: number }) => {
+        const currentGrade: string = form.getValues().grade ?? '';
+        if (!currentGrade || !currentGrade.trim()) {
+            toast.error(t('toast.errors.form.select_grade_first'));
+            return;
+        }
+
         setLoading(true)
 
         try {
-            const res = await getTextQuestion(subject)
+            const res = await getTextQuestion(subject, currentGrade)
             const decoder = new TextDecoder("utf-8");
             const fixedText = decoder.decode(new TextEncoder().encode(res));
 
@@ -212,18 +235,25 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
             }
         } catch (error) {
             console.error(error)
+            toast.error(t('toast.errors.form.generate_question'))
         } finally {
             setLoading(false)
         }
     }
 
     const generateQuestions = async ({ subject, questionType, setInitialValue, setKey, initialValue, order, theme = null }: { subject: string, questionType: string, setInitialValue: React.Dispatch<React.SetStateAction<TElement[]>>, setKey: React.Dispatch<React.SetStateAction<number>>, initialValue: TElement[], order: number, theme?: QuestionTheme | null }) => {
+        const currentGrade: string = form.getValues().grade ?? '';
+        if (!currentGrade || !currentGrade.trim()) {
+            toast.error(t('toast.errors.form.select_grade_first'));
+            return;
+        }
+
         setLoading(true)
 
         try {
             const ref = useReference ? reference : ''
 
-            const res = await getQuestions(questionType, subject, ref, blockedQuestions, theme)
+            const res = await getQuestions(questionType, subject, ref, blockedQuestions, theme, currentGrade)
             const decoder = new TextDecoder("utf-8");
             const fixedText = decoder.decode(new TextEncoder().encode(res.question));
 
@@ -242,18 +272,25 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
             }
         } catch (error) {
             console.error(error)
+            toast.error(t('toast.errors.form.generate_question'))
         } finally {
             setLoading(false)
         }
     }
 
     const generateMultipleChoiceQuestion = async ({ subject, order, setInitialValue, setKey, initialValue }: { subject: string, order: number, setInitialValue: React.Dispatch<React.SetStateAction<TElement[]>>, setKey: React.Dispatch<React.SetStateAction<number>>, initialValue: TElement[] }) => {
+        const currentGrade: string = form.getValues().grade ?? '';
+        if (!currentGrade || !currentGrade.trim()) {
+            toast.error(t('toast.errors.form.select_grade_first'));
+            return;
+        }
+
         setLoading(true)
 
         try {
             const ref = useReference ? reference : ''
 
-            const res = await getMultipleChoiceQuestion(answersQuantity, subject, ref, blockedQuestions)
+            const res = await getMultipleChoiceQuestion(answersQuantity, subject, ref, blockedQuestions, currentGrade)
 
             const decoder = new TextDecoder("utf-8");
             const fixedText = decoder.decode(new TextEncoder().encode(res.question));
@@ -275,6 +312,7 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
 
         } catch (error) {
             console.error(error)
+            toast.error(t('toast.errors.form.generate_question'))
         } finally {
             setLoading(false)
         }
@@ -289,14 +327,23 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     },[name, questions, grade, start_date, end_date, setCRUD])
 
-    const resetForm = ()=> {
-        setCRUD('exam', SchemaCreateExamDefaultValues)
+    const resetForm = () => {
+        const freshDefaults = {
+            ...SchemaCreateExamDefaultValues,
+            grade: '',
+            questions: [],
+            start_date: addDays(new Date(), 1),
+            end_date: addDays(new Date(), 8),
+        };
+        createForm.reset(freshDefaults);
+        setCRUD('exam', freshDefaults);
     }
 
     return (
         <QuestionsContext.Provider value={{ 
             type,
-            form, 
+            form,
+            selectedGrade,
             useReference, 
             setUseReference, 
             handleChangeQuestionType, 

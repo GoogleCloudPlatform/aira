@@ -39,7 +39,8 @@
         },
         "button": {
             "generate_text": "Generate",
-            "loading": "Loading..."
+            "loading": "Loading...",
+            "select_grade_first": "Select a grade first to generate content"
         },
         "input": {
             "reference": "Insert here the theme of the {question_type} question",

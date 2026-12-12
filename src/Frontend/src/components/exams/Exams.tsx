@@ -267,7 +267,7 @@ const Exams : React.FC = () => {
 
 
                     <div className="py-5">
-                        <ExamFormHandler options={options} setOpen={setOpenSheet} />
+                        <ExamFormHandler key={options.mode} options={options} setOpen={setOpenSheet} />
                     </div>
                 </SheetContent>
             </Sheet>

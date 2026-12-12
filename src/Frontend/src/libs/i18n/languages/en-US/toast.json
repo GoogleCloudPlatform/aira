@@ -136,7 +136,9 @@
           "create_city": "Error creating City, please try again.",
           "edit_city": "Error editing City, please try again.",
           "delete_city": "Error deleting City, please try again.",
-          "action_failed": "Action failed, please try again."
+          "action_failed": "Action failed, please try again.",
+          "generate_question": "Could not generate question content. Please try again.",
+          "select_grade_first": "Select a grade before generating questions."
         },
         "exam": {
           "error_record": "Could not record",
@@ -146,6 +148,9 @@
         }
       },
       "warnings": {
+        "form": {
+          "exam_grade_changed": "Target grade changed. Existing questions were not automatically regenerated."
+        },
         "search": {
           "warning_fill_search": "At least 3 characters required",
           "warning_no_organizations": "No schools found",
