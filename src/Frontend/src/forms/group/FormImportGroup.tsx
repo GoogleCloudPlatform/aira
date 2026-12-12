@@ -82,6 +82,7 @@ const FormImportGroup : React.FC<TFormImportProps> = ({ formData, setOpen }) => 
         } finally {          
             setOpen(false);
             queryClient.invalidateQueries({ queryKey: [CATEGORY_GROUPS] });
+            queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
             setLoading(false)
         }
     }

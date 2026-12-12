@@ -15,6 +15,7 @@ export const ENDPOINT_PROCESSOR_GENERATE_QUESTION = 'processor/generate_question
 
 
 export const ENDPOINT_EXAMS = 'exams';
+export const ENDPOINT_EXAMS_AVAILABLE_GRADES = 'exams/available-grades';
 export const ENDPOINT_RESULTS = 'exams-results';
 
 export const ENDPOINT_GROUPS = 'groups';

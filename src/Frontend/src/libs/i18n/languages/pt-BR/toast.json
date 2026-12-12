@@ -142,6 +142,7 @@
                 "action_failed": "Ação falhou, por favor tente novamente.",
                 "generate_question": "Não foi possível gerar o conteúdo da questão. Tente novamente.",
                 "select_grade_first": "Selecione uma série antes de gerar questões.",
+                "grade_without_groups": "A série selecionada não possui turmas associadas. Crie uma turma para esta série antes de salvar.",
                 "rubric_update_failed": "Não foi possível salvar a rubrica pedagógica. Verifique os campos e tente novamente.",
                 "rubric_reset_failed": "Não foi possível restaurar a rubrica pedagógica. Tente novamente.",
                 "platform_language_update_failed": "Não foi possível atualizar o idioma global da plataforma. Tente novamente.",

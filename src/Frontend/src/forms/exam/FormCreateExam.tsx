@@ -4,9 +4,10 @@ import { useTranslations } from "next-intl";
 import { useWatch } from "react-hook-form";
 import { z } from "zod";
 import { ptBR, enUS, es } from "date-fns/locale";
+import axios from "axios";
 import { TFormCreateProps } from "@/interfaces/component";
-import { useQueryClient } from "@tanstack/react-query";
-import { createExam } from "@/services/exam";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createExam, getAvailableExamGrades } from "@/services/exam";
 import { getFormattedDate } from "@/utils";
 
 import QuestionPreview from "@/components/question-preview/QuestionsPreview";
@@ -27,7 +28,6 @@ import FormQuestions from "./FormQuestions";
 import { SchemaCreateExam, SchemaCreateExamDefaultValues } from "./schema";
 import { useQuestions } from "@/context/questions";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ENUM_GRADE_OPTIONS } from "@/constants/enums";
 
 const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
     const [startDate, setStartDate] = useState<Date>(new Date());
@@ -40,6 +40,31 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
 
     const { form, resetForm } = useQuestions()
 
+    // Source: https://tanstack.com/query/v5/docs/framework/react/reference/useQuery
+    const {
+        data: rawAvailableGrades = [],
+        isPending: isPendingGrades,
+        isFetching: isFetchingGrades,
+        isError: isGradesError,
+        isSuccess: isGradesSuccess,
+        refetch: refetchGrades,
+    } = useQuery<string[]>({
+        queryKey: ['exam-available-grades'],
+        queryFn: getAvailableExamGrades,
+        refetchOnMount: 'always',
+        retry: 1,
+    });
+
+    const isLoadingGrades = isPendingGrades || isFetchingGrades;
+    const activeGrades =
+        isGradesSuccess && !isGradesError && !isFetchingGrades
+            ? rawAvailableGrades
+            : [];
+    const hasNoAvailableGrades =
+        !isLoadingGrades && !isGradesError && activeGrades.length === 0;
+    const isGradeSelectionBlocked =
+        isLoadingGrades || isGradesError || hasNoAvailableGrades;
+
     const { errors } = form.formState
 
     const questions: IQuestion[] = useWatch({ control: form.control, name: 'questions' }) ?? [];
@@ -51,7 +76,16 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
             resetForm()
             setOpen(false)
         } catch (error) {
-            toast.error(t('toast.errors.form.create_exam'))
+            if (
+                axios.isAxiosError(error) &&
+                error.response?.data?.code === 'grade_without_groups'
+            ) {
+                toast.error(t('toast.errors.form.grade_without_groups'));
+                form.setValue('grade', '', { shouldValidate: true });
+                queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
+            } else {
+                toast.error(t('toast.errors.form.create_exam'));
+            }
         } finally {
             setLoading(false)
         }
@@ -150,21 +184,52 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
                                 <Select
                                     onValueChange={handleGradeChange}
                                     value={field.value || ''}
-                                    disabled={field.disabled}
+                                    disabled={field.disabled || isGradeSelectionBlocked}
                                 >
                                     <FormControl>
                                         <SelectTrigger>
-                                            <SelectValue placeholder={t('form.exam.create.grade_placeholder')} />
+                                            <SelectValue
+                                                placeholder={
+                                                    isLoadingGrades
+                                                        ? t('form.exam.grades_loading')
+                                                        : t('form.exam.create.grade_placeholder')
+                                                }
+                                            />
                                         </SelectTrigger>
                                     </FormControl>
                                     <SelectContent>
-                                        {ENUM_GRADE_OPTIONS.map((option) => (
-                                            <SelectItem key={option.value} value={option.value}>
-                                                {option.name}
+                                        {activeGrades.map((grade) => (
+                                            <SelectItem key={grade} value={grade}>
+                                                {grade}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
+                                {hasNoAvailableGrades && (
+                                    <div
+                                        role="status"
+                                        className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                                    >
+                                        {t('form.exam.no_available_grades')}
+                                    </div>
+                                )}
+                                {isGradesError && (
+                                    <div
+                                        role="alert"
+                                        className="flex items-center justify-between gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-700 dark:bg-red-950/40 dark:text-red-200"
+                                    >
+                                        <span>{t('form.exam.grades_load_error')}</span>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={isFetchingGrades}
+                                            onClick={() => refetchGrades()}
+                                        >
+                                            {t('form.exam.retry_load_grades')}
+                                        </Button>
+                                    </div>
+                                )}
                                 {gradeChangedWarning && (
                                     <div
                                         role="alert"
@@ -248,7 +313,12 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
                     </div>
                     <div className="flex w-full gap-4 items-center">
                         <div className="flex w-full gap-2 items-center">
-                            <Button type="submit" variant={"secondary"} className="w-full" disabled={loading}>
+                            <Button
+                                type="submit"
+                                variant={"secondary"}
+                                className="w-full"
+                                disabled={loading || isGradeSelectionBlocked}
+                            >
                                 { !loading ?  t('form.exam.create.confirm') : <Loading style="horizontal" text={true} size={16}/>}
                             </Button>
                             {questions && questions.find((q: IQuestion)=> !isEmpty(q.data)) && (

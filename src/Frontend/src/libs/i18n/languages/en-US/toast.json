@@ -142,6 +142,7 @@
           "action_failed": "Action failed, please try again.",
           "generate_question": "Could not generate question content. Please try again.",
           "select_grade_first": "Select a grade before generating questions.",
+          "grade_without_groups": "The selected grade has no associated classes. Create a class for this grade before saving.",
           "rubric_update_failed": "Could not save the pedagogical rubric. Please check the fields and try again.",
           "rubric_reset_failed": "Could not reset the pedagogical rubric. Please try again.",
           "platform_language_update_failed": "Could not update the global platform idiom. Please try again.",

@@ -13,6 +13,7 @@ const FormDeleteGroup : React.FC<TFormDeleteProps> = ({ mode, title, formData, s
         await formData.confirm();
         setOpen(false)
         queryClient.invalidateQueries({ queryKey: [CATEGORY_GROUPS] });
+        queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
     }
 
     return (

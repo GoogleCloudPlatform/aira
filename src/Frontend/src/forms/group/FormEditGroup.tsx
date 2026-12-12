@@ -76,6 +76,7 @@ const FormEditGroup : React.FC<TFormEditProps> = ({ formData, setOpen }) => {
             setLoading(false)
         }
         queryClient.invalidateQueries({ queryKey: [CATEGORY_GROUPS] });
+        queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
     }
     
 

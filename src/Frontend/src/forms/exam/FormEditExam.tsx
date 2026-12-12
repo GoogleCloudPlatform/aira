@@ -3,6 +3,7 @@ import { useWatch } from "react-hook-form";
 import { useTranslations } from "next-intl";
 import { z } from "zod";
 import { enUS, es, ptBR } from "date-fns/locale";
+import axios from "axios";
 import { TFormEditProps } from "@/interfaces/component";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -19,7 +20,7 @@ import { useParams } from "next/navigation";
 import { IExamResponse } from "@/interfaces/exam";
 import { SchemaEditExamDefaultValues } from "./schema";
 import { isEmpty } from "lodash";
-import { updateExamById } from "@/services/exam";
+import { getAvailableExamGrades, updateExamById } from "@/services/exam";
 import { IQuestion } from "@/interfaces/question";
 import { TimePicker } from "@/components/ui/time-picker";
 import SkeletonSheet from "@/components/skeletons/SkeletonSheet";
@@ -29,7 +30,6 @@ import { useLoading } from "@/context/loading";
 import FormQuestions from "./FormQuestions";
 import { useQuestions } from "@/context/questions";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ENUM_GRADE_OPTIONS } from "@/constants/enums";
 
 type TViewProps = {
     preview?: boolean
@@ -51,6 +51,35 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
     });
 
     const { form, resetForm } = useQuestions()
+
+    const today = new Date();
+    const examStartDate = data?.start_date ? new Date(data.start_date) : null;
+    if (examStartDate) {
+        examStartDate.setMinutes(examStartDate.getMinutes() - 30); // to allow a quick edition until 30 minutes before exam start date
+    }
+    const isEditable = examStartDate ? today <= examStartDate : false;
+
+    // Source: https://tanstack.com/query/v5/docs/framework/react/reference/useQuery
+    const {
+        data: rawAvailableGrades = [],
+        isPending: isPendingGrades,
+        isFetching: isFetchingGrades,
+        isError: isGradesError,
+        isSuccess: isGradesSuccess,
+        refetch: refetchGrades,
+    } = useQuery<string[]>({
+        queryKey: ['exam-available-grades'],
+        queryFn: getAvailableExamGrades,
+        refetchOnMount: 'always',
+        retry: 1,
+        enabled: !preview && isEditable,
+    });
+
+    const isLoadingGrades = !preview && isEditable && (isPendingGrades || isFetchingGrades);
+    const activeGrades =
+        isGradesSuccess && !isGradesError && !isFetchingGrades
+            ? rawAvailableGrades
+            : [];
 
     useEffect(() => {
         if (data && !isEmpty(data)) {
@@ -85,7 +114,16 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
             resetForm()
             setOpen(false)
         } catch (error) {
-            toast.error(t('toast.errors.form.edit_exam'))
+            if (
+                axios.isAxiosError(error) &&
+                error.response?.data?.code === 'grade_without_groups'
+            ) {
+                toast.error(t('toast.errors.form.grade_without_groups'));
+                form.setValue('grade', data?.grade || '', { shouldValidate: true });
+                queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
+            } else {
+                toast.error(t('toast.errors.form.edit_exam'));
+            }
         } finally {
             setLoading(false)
         }
@@ -101,10 +139,18 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
 
     if ( !data || isEmpty(data) || isLoading || isFetching ) { return <SkeletonSheet/> }
 
-    const today = new Date();
-    const start_date = new Date(data.start_date);
-    start_date.setMinutes(start_date.getMinutes() - 30); // to allow a quick edition until 30 minutes before exam start date
-    const isEditable = today <= start_date;
+    const currentExamGrade = typeof data.grade === 'string' ? data.grade : '';
+    const selectableGrades =
+        currentExamGrade && !activeGrades.includes(currentExamGrade)
+            ? [currentExamGrade, ...activeGrades]
+            : activeGrades;
+    const isLegacyGradeWithoutClasses =
+        !preview &&
+        isEditable &&
+        isGradesSuccess &&
+        !isFetchingGrades &&
+        Boolean(currentExamGrade) &&
+        !activeGrades.includes(currentExamGrade);
 
     const renderField = (fieldName: string) => {
         if (fieldName === 'id') {
@@ -186,21 +232,58 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
                                 <Select
                                     onValueChange={handleGradeChange}
                                     value={field.value || ''}
-                                    disabled={!isEditable || field.disabled || preview}
+                                    disabled={
+                                        !isEditable ||
+                                        field.disabled ||
+                                        preview ||
+                                        isLoadingGrades ||
+                                        isGradesError
+                                    }
                                 >
                                     <FormControl>
                                         <SelectTrigger>
-                                            <SelectValue placeholder={t('form.exam.edit.grade_placeholder')} />
+                                            <SelectValue
+                                                placeholder={
+                                                    isLoadingGrades
+                                                        ? t('form.exam.grades_loading')
+                                                        : t('form.exam.edit.grade_placeholder')
+                                                }
+                                            />
                                         </SelectTrigger>
                                     </FormControl>
                                     <SelectContent>
-                                        {ENUM_GRADE_OPTIONS.map((option) => (
-                                            <SelectItem key={option.value} value={option.value}>
-                                                {option.name}
+                                        {selectableGrades.map((grade) => (
+                                            <SelectItem key={grade} value={grade}>
+                                                {grade}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
+                                {isLegacyGradeWithoutClasses && (
+                                    <div
+                                        role="status"
+                                        className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                                    >
+                                        {t('form.exam.legacy_grade_no_classes_warning')}
+                                    </div>
+                                )}
+                                {!preview && isEditable && isGradesError && (
+                                    <div
+                                        role="alert"
+                                        className="flex items-center justify-between gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-700 dark:bg-red-950/40 dark:text-red-200"
+                                    >
+                                        <span>{t('form.exam.grades_load_error')}</span>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={isFetchingGrades}
+                                            onClick={() => refetchGrades()}
+                                        >
+                                            {t('form.exam.retry_load_grades')}
+                                        </Button>
+                                    </div>
+                                )}
                                 {gradeChangedWarning && (
                                     <div
                                         role="alert"
@@ -286,7 +369,12 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
 
                     <div className="flex w-full gap-4 items-center">
                         <div className="flex w-full gap-2 items-center">
-                            <Button type="submit" variant={"secondary"} className="w-full" disabled={loading || preview}>
+                            <Button
+                                type="submit"
+                                variant={"secondary"}
+                                className="w-full"
+                                disabled={loading || preview || !isEditable}
+                            >
                                 { !loading ?  t('form.exam.edit.confirm') : <Loading style="horizontal" text={true} size={16}/>}
                             </Button>
                             {watchQuestions && watchQuestions.find((q: IQuestion)=> !isEmpty(q.data)) && (

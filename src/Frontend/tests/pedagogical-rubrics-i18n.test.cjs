@@ -242,3 +242,98 @@ test("frontend pedagogical rubric interface and Zod schema match Backend canonic
         );
     }
 });
+
+test("available exam grades endpoint, service, forms, group invalidations, and 3-locale i18n", () => {
+    const endpointsSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "constants", "endpoints.ts"),
+        "utf8"
+    );
+    assert.match(
+        endpointsSource,
+        /ENDPOINT_EXAMS_AVAILABLE_GRADES\s*=\s*['"]exams\/available-grades['"]/
+    );
+
+    const examServiceSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "services", "exam.ts"),
+        "utf8"
+    );
+    assert.match(examServiceSource, /export async function getAvailableExamGrades\b/);
+    assert.match(examServiceSource, /Array\.isArray\(/);
+    assert.match(examServiceSource, /grade_without_groups/);
+    assert.doesNotMatch(
+        examServiceSource.slice(
+            examServiceSource.indexOf("export async function createExam"),
+            examServiceSource.indexOf("export async function deleteExamById")
+        ),
+        /reject\(null\)/,
+        "createExam and updateExamById must propagate errors instead of reject(null)"
+    );
+
+    const createExamSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "forms", "exam", "FormCreateExam.tsx"),
+        "utf8"
+    );
+    assert.doesNotMatch(createExamSource, /ENUM_GRADE_OPTIONS/);
+    assert.match(createExamSource, /['"]exam-available-grades['"]/);
+    assert.match(createExamSource, /getAvailableExamGrades/);
+    assert.match(createExamSource, /grade_without_groups/);
+    assert.match(createExamSource, /setValue\(\s*['"]grade['"]/);
+
+    const editExamSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "forms", "exam", "FormEditExam.tsx"),
+        "utf8"
+    );
+    assert.doesNotMatch(editExamSource, /ENUM_GRADE_OPTIONS/);
+    assert.match(editExamSource, /['"]exam-available-grades['"]/);
+    assert.match(editExamSource, /getAvailableExamGrades/);
+    assert.match(editExamSource, /enabled:\s*!preview\s*&&\s*isEditable/);
+    assert.match(editExamSource, /grade_without_groups/);
+    assert.match(editExamSource, /setValue\(\s*['"]grade['"]/);
+
+    for (const groupForm of [
+        "FormCreateGroup.tsx",
+        "FormEditGroup.tsx",
+        "FormDeleteGroup.tsx",
+        "FormImportGroup.tsx",
+    ]) {
+        const src = fs.readFileSync(
+            path.join(frontendRoot, "src", "forms", "group", groupForm),
+            "utf8"
+        );
+        assert.match(
+            src,
+            /['"]exam-available-grades['"]/,
+            `${groupForm} must invalidate ['exam-available-grades']`
+        );
+    }
+
+    const formKeys = [
+        "form.exam.grades_loading",
+        "form.exam.no_available_grades",
+        "form.exam.grades_load_error",
+        "form.exam.retry_load_grades",
+        "form.exam.legacy_grade_no_classes_warning",
+    ];
+    const toastKeys = ["toast.errors.form.grade_without_groups"];
+
+    for (const locale of LOCALES) {
+        const formBundle = require(path.join(i18nRoot, locale, "form.json"));
+        const toastBundle = require(path.join(i18nRoot, locale, "toast.json"));
+
+        for (const key of formKeys) {
+            const val = readNested(formBundle, key);
+            assert.equal(typeof val, "string", `${locale}/form.json missing ${key}`);
+            assert.ok(val.trim().length > 0, `${locale}/form.json empty ${key}`);
+        }
+        for (const key of toastKeys) {
+            const val = readNested(toastBundle, key);
+            assert.equal(typeof val, "string", `${locale}/toast.json missing ${key}`);
+            assert.ok(val.trim().length > 0, `${locale}/toast.json empty ${key}`);
+            assert.doesNotMatch(
+                val,
+                /\{[^}]+\}/,
+                `${locale}/toast.json key ${key} must be parameterless for FormMessage`
+            );
+        }
+    }
+});

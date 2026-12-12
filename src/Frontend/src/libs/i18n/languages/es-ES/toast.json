@@ -142,6 +142,7 @@
           "action_failed": "La acción falló, por favor intente de nuevo.",
           "generate_question": "No se pudo generar el contenido de la pregunta. Intente de nuevo.",
           "select_grade_first": "Seleccione un grado antes de generar preguntas.",
+          "grade_without_groups": "El grado seleccionado no tiene clases asociadas. Cree una clase para este grado antes de guardar.",
           "rubric_update_failed": "No se pudo guardar la rúbrica pedagógica. Revise los campos e intente nuevamente.",
           "rubric_reset_failed": "No se pudo restaurar la rúbrica pedagógica. Intente nuevamente.",
           "platform_language_update_failed": "No se pudo actualizar el idioma global de la plataforma. Intente nuevamente.",

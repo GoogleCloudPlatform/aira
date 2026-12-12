@@ -61,6 +61,7 @@ const FormCreateGroup : React.FC<TFormCreateProps> = ({ formData, setOpen }) => 
             setLoading(false)
         }
         queryClient.invalidateQueries({ queryKey: [CATEGORY_GROUPS] });
+        queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
     }
 
     const renderField = (fieldName: string) => {
