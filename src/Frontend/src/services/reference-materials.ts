@@ -234,7 +234,7 @@ export async function registerReferenceMaterialUpload(payload: {
     description?: string | null;
     filename: string;
     content_type: string;
-    file_size: number;
+    size_bytes: number;
 }): Promise<IReferenceMaterialRegisterUploadResponse> {
     const response = await api.post<IReferenceMaterialRegisterUploadResponse>(
         `${ENDPOINT_REFERENCE_MATERIALS}/register-upload`,
@@ -292,7 +292,7 @@ export async function uploadReferenceMaterialFile(params: {
         description: params.description ?? null,
         filename: params.file.name,
         content_type: params.contentType,
-        file_size: params.file.size,
+        size_bytes: params.file.size,
     });
     try {
         await uploadFileToSignedUrl(

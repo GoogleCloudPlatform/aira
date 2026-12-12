@@ -646,3 +646,61 @@ test("specific knowledge exam authoring uses dynamic picker, non-form inline upl
         assert.match(src, /['"]reference-materials-picker['"]/);
     }
 });
+
+
+test("frontend reference-materials service and interfaces match Backend Pydantic canonical field names", () => {
+    const backendSchemasSource = fs.readFileSync(
+        path.resolve(
+            frontendRoot,
+            "..",
+            "Backend",
+            "src",
+            "api",
+            "routers",
+            "reference_materials",
+            "schemas.py"
+        ),
+        "utf8"
+    );
+    const refServiceSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "services", "reference-materials.ts"),
+        "utf8"
+    );
+    const refIfaceSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "interfaces", "reference-material.ts"),
+        "utf8"
+    );
+
+    const registerUploadFields = [
+        "title",
+        "description",
+        "filename",
+        "content_type",
+        "size_bytes",
+    ];
+    for (const field of registerUploadFields) {
+        assert.ok(
+            backendSchemasSource.includes(`${field}:`),
+            `Backend schemas.py missing canonical field ${field}`
+        );
+        assert.ok(
+            refServiceSource.includes(field),
+            `services/reference-materials.ts missing canonical Backend field ${field}`
+        );
+    }
+
+    assert.doesNotMatch(
+        refServiceSource,
+        /\bfile_size\b/,
+        "services/reference-materials.ts must send size_bytes (not file_size) to match Backend ReferenceMaterialRegisterUpload"
+    );
+    assert.ok(
+        refIfaceSource.includes("size_bytes"),
+        "interfaces/reference-material.ts must declare size_bytes matching Backend ReferenceMaterialListItem"
+    );
+    assert.doesNotMatch(
+        refIfaceSource,
+        /\bfile_size\b/,
+        "interfaces/reference-material.ts must not use stale field name file_size"
+    );
+});

@@ -18,7 +18,7 @@ export interface IReferenceMaterialSummary {
 
 export interface IReferenceMaterialListItem extends IReferenceMaterialSummary {
     description?: string | null;
-    file_size?: number | null;
+    size_bytes?: number | null;
     error_message?: string | null;
     reference_count: number;
     is_content_locked: boolean;
