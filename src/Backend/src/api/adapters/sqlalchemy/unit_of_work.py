@@ -24,6 +24,7 @@ from . import (
     tutorial,
     user,
     knowledge_base,
+    pedagogical_rubric,
 )
 
 
@@ -105,6 +106,16 @@ class UnitOfWork(ports.UnitOfWork):
         )
         self.knowledge_base_repository = knowledge_base.KnowledgeBaseRepository(
             session=session,
+        )
+        self.pedagogical_rubric_repository = (
+            pedagogical_rubric.PedagogicalRubricRepository(
+                session=session,
+            )
+        )
+        self.platform_settings_repository = (
+            pedagogical_rubric.PlatformSettingsRepository(
+                session=session,
+            )
         )
 
 

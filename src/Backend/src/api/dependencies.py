@@ -25,6 +25,7 @@ from .adapters.sqlalchemy import (
     unit_of_work,
     user,
     knowledge_base,
+    pedagogical_rubric,
 )
 from .helpers import auth, schemas, session_manager
 from .typings import SessionFactory, Settings
@@ -183,6 +184,33 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
         Provides sqlalchemy list knowledge base files.
         """
         return knowledge_base.ListKnowledgeBaseFiles(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_get_platform_language(
+        self, session_factory: SessionFactory
+    ) -> ports.GetPlatformLanguage:
+        return pedagogical_rubric.GetPlatformLanguage(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_get_pedagogical_rubric(
+        self, session_factory: SessionFactory
+    ) -> ports.GetPedagogicalRubric:
+        return pedagogical_rubric.GetPedagogicalRubric(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_list_pedagogical_rubrics(
+        self, session_factory: SessionFactory
+    ) -> ports.ListPedagogicalRubrics:
+        return pedagogical_rubric.ListPedagogicalRubrics(
             session_factory=session_factory,
         )
 

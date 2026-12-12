@@ -26,6 +26,7 @@ from . import (
     tutorial,
     user,
     knowledge_base,
+    pedagogical_rubric,
 )
 
 
@@ -71,6 +72,8 @@ class UnitOfWork(abc.ABC):
     shift_repository: shifts.WorkShiftRepository
     tutorial_repository: tutorial.TutorialRepository
     knowledge_base_repository: knowledge_base.KnowledgeBaseRepository
+    pedagogical_rubric_repository: pedagogical_rubric.PedagogicalRubricRepository
+    platform_settings_repository: pedagogical_rubric.PlatformSettingsRepository
 
     closed: bool
     _session: sqlalchemy_aio.AsyncSession

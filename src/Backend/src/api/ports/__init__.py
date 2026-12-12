@@ -58,6 +58,13 @@ from .speech import SpeechToText
 from .storage import Storage, StorageFactory
 from .tutorial import TutorialRepository
 from .knowledge_base import KnowledgeBaseRepository, ListKnowledgeBaseFiles
+from .pedagogical_rubric import (
+    GetPedagogicalRubric,
+    GetPlatformLanguage,
+    ListPedagogicalRubrics,
+    PedagogicalRubricRepository,
+    PlatformSettingsRepository,
+)
 from .unit_of_work import UnitOfWork, UnitOfWorkBuilder
 
 from .user import (
@@ -138,5 +145,10 @@ __all__ = (
     "TutorialRepository",
     "KnowledgeBaseRepository",
     "ListKnowledgeBaseFiles",
+    "GetPlatformLanguage",
+    "GetPedagogicalRubric",
+    "ListPedagogicalRubrics",
+    "PedagogicalRubricRepository",
+    "PlatformSettingsRepository",
 )
 

@@ -273,3 +273,231 @@ def test_characterization_number_conversion_and_phrases_scoring() -> None:
     )
     assert count == 2
     assert cleaned == ["gato", "corre"]
+
+
+# ---------------------------------------------------------------------------
+# Slice 2 — Built-in 12x3 rubric catalog, DB models, & Admin CRUD API tests
+# ---------------------------------------------------------------------------
+
+
+async def _reset_rubric_tables(session_factory: typing.Any) -> None:
+    """Reset singleton platform_settings & pedagogical_rubrics after DB tests."""
+    import sqlalchemy as sa
+
+    async with session_factory() as session:
+        await session.execute(sa.text("DELETE FROM pedagogical_rubrics"))
+        await session.execute(sa.text("DELETE FROM platform_settings"))
+        await session.commit()
+
+
+def test_builtin_pedagogical_rubrics_cover_all_12_grades_and_3_languages() -> None:
+    """All 12 Grades x 3 SupportedLanguage entries exist with valid bounds."""
+    from api.domain.pedagogical_rubrics import (
+        DEFAULT_PEDAGOGICAL_RUBRICS,
+        SupportedLanguage,
+        get_default_rubric,
+    )
+
+    assert len(SupportedLanguage) == 3
+    assert len(models.Grades) == 12
+    assert len(DEFAULT_PEDAGOGICAL_RUBRICS) == 36
+
+    for language in SupportedLanguage:
+        prev_max = 0
+        for grade in models.Grades:
+            rubric = get_default_rubric(grade, language)
+            assert rubric.grade == grade
+            assert rubric.language == language
+            assert rubric.is_customized is False
+            assert rubric.curriculum_reference.strip()
+            assert rubric.age_range.strip()
+            assert rubric.reading_stage.strip()
+            assert rubric.words_guidelines.strip()
+            assert rubric.complex_words_guidelines.strip()
+            assert rubric.text_guidelines.strip()
+            assert rubric.question_guidelines.strip()
+            assert rubric.evaluation_and_feedback_guidelines.strip()
+            assert rubric.target_text_word_count_min >= 20
+            assert (
+                rubric.target_text_word_count_min <= rubric.target_text_word_count_max
+            )
+            assert rubric.target_text_word_count_max <= 1000
+            assert rubric.target_text_word_count_max >= prev_max
+            prev_max = rubric.target_text_word_count_max
+
+
+@pytest.mark.asyncio
+async def test_pedagogical_rubrics_endpoints_require_admin_auth(
+    unauthenticated_client: AsyncClient,
+    test_app: fastapi.FastAPI,
+) -> None:
+    """Missing header returns 403; non-admin role returns 401."""
+    r_missing = await unauthenticated_client.get(
+        "/api/v1/pedagogical-rubrics/settings"
+    )
+    assert r_missing.status_code == 403
+
+    r_missing_list = await unauthenticated_client.get("/api/v1/pedagogical-rubrics")
+    assert r_missing_list.status_code == 403
+
+    # Non-admin token triggers auth.get_token scope check -> 401
+    async def _non_admin_token() -> TokenData:
+        raise fastapi.HTTPException(
+            status_code=fastapi.status.HTTP_401_UNAUTHORIZED,
+            detail="You don't have enough permission to do it.",
+        )
+
+    test_app.dependency_overrides[auth.get_token] = _non_admin_token
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as non_admin_client:
+            r_list = await non_admin_client.get("/api/v1/pedagogical-rubrics")
+            assert r_list.status_code == 401
+            r_put = await non_admin_client.put(
+                "/api/v1/pedagogical-rubrics/settings",
+                json={"default_language": "en-US"},
+            )
+            assert r_put.status_code == 401
+    finally:
+        test_app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_platform_settings_crud_lifecycle(
+    client: AsyncClient,
+    session_factory: typing.Any,
+) -> None:
+    """Platform settings defaults to pt-BR, validates locales, and upserts cleanly."""
+    try:
+        r_get_settings = await client.get("/api/v1/pedagogical-rubrics/settings")
+        assert r_get_settings.status_code == 200
+        assert r_get_settings.json()["default_language"] == "pt-BR"
+
+        r_bad_lang = await client.put(
+            "/api/v1/pedagogical-rubrics/settings",
+            json={"default_language": "fr-FR"},
+        )
+        assert r_bad_lang.status_code == 422
+
+        r_set_en = await client.put(
+            "/api/v1/pedagogical-rubrics/settings",
+            json={"default_language": "en-US"},
+        )
+        assert r_set_en.status_code == 200
+        assert r_set_en.json()["default_language"] == "en-US"
+
+        r_set_es = await client.put(
+            "/api/v1/pedagogical-rubrics/settings",
+            json={"default_language": "es-ES"},
+        )
+        assert r_set_es.status_code == 200
+        assert r_set_es.json()["default_language"] == "es-ES"
+
+        r_list = await client.get("/api/v1/pedagogical-rubrics")
+        assert r_list.status_code == 200
+        body_list = r_list.json()
+        assert body_list["language"] == "es-ES"
+        assert body_list["default_language"] == "es-ES"
+        assert len(body_list["items"]) == 12
+        assert all(item["is_customized"] is False for item in body_list["items"])
+    finally:
+        await _reset_rubric_tables(session_factory)
+
+
+@pytest.mark.asyncio
+async def test_pedagogical_rubrics_crud_and_validation_lifecycle(
+    client: AsyncClient,
+    session_factory: typing.Any,
+) -> None:
+    """Rubrics CRUD supports URL-encoded grades, atomic upserts, and reset."""
+    grade_1_encoded = "1%C2%BA%20Ano"
+    custom_payload: dict[str, typing.Any] = {
+        "language": "pt-BR",
+        "curriculum_reference": "BNCC EF01LP01 custom",
+        "age_range": "6-7 anos",
+        "reading_stage": "Alfabetização inicial customizada",
+        "words_guidelines": "Apenas dissílabas CV simples.",
+        "complex_words_guidelines": "Trissílabas regulares.",
+        "text_guidelines": "Narrativa muito curta com frases diretas.",
+        "target_text_word_count_min": 45,
+        "target_text_word_count_max": 65,
+        "question_guidelines": "Perguntas literais diretas.",
+        "evaluation_and_feedback_guidelines": "Tom acolhedor e encorajador.",
+    }
+    try:
+        r_get_one = await client.get(
+            f"/api/v1/pedagogical-rubrics/{grade_1_encoded}",
+            params={"language": "pt-BR"},
+        )
+        assert r_get_one.status_code == 200
+        orig = r_get_one.json()
+        assert orig["grade"] == "1º Ano"
+        assert orig["is_customized"] is False
+
+        r_upsert = await client.put(
+            f"/api/v1/pedagogical-rubrics/{grade_1_encoded}",
+            json=custom_payload,
+        )
+        assert r_upsert.status_code == 200
+        assert r_upsert.json()["is_customized"] is True
+        assert r_upsert.json()["curriculum_reference"] == "BNCC EF01LP01 custom"
+
+        custom_payload["curriculum_reference"] = "BNCC EF01LP01 updated"
+        r_upsert_2 = await client.put(
+            f"/api/v1/pedagogical-rubrics/{grade_1_encoded}",
+            json=custom_payload,
+        )
+        assert r_upsert_2.status_code == 200
+        assert r_upsert_2.json()["curriculum_reference"] == "BNCC EF01LP01 updated"
+
+        r_en_one = await client.get(
+            f"/api/v1/pedagogical-rubrics/{grade_1_encoded}",
+            params={"language": "en-US"},
+        )
+        assert r_en_one.status_code == 200
+        assert r_en_one.json()["is_customized"] is False
+
+        bad_range = {
+            **custom_payload,
+            "target_text_word_count_min": 200,
+            "target_text_word_count_max": 100,
+        }
+        r_bad_range = await client.put(
+            f"/api/v1/pedagogical-rubrics/{grade_1_encoded}",
+            json=bad_range,
+        )
+        assert r_bad_range.status_code == 422
+
+        xss_payload = {
+            **custom_payload,
+            "words_guidelines": "Use <script>alert(1)</script>",
+        }
+        r_xss = await client.put(
+            f"/api/v1/pedagogical-rubrics/{grade_1_encoded}",
+            json=xss_payload,
+        )
+        assert r_xss.status_code == 422
+
+        r_del_missing = await client.delete(
+            f"/api/v1/pedagogical-rubrics/{grade_1_encoded}"
+        )
+        assert r_del_missing.status_code == 422
+
+        r_del = await client.delete(
+            f"/api/v1/pedagogical-rubrics/{grade_1_encoded}",
+            params={"language": "pt-BR"},
+        )
+        assert r_del.status_code == 200
+        assert r_del.json()["is_customized"] is False
+        assert r_del.json()["curriculum_reference"] == orig["curriculum_reference"]
+
+        r_del_again = await client.delete(
+            f"/api/v1/pedagogical-rubrics/{grade_1_encoded}",
+            params={"language": "pt-BR"},
+        )
+        assert r_del_again.status_code == 200
+        assert r_del_again.json()["is_customized"] is False
+    finally:
+        await _reset_rubric_tables(session_factory)

@@ -22,6 +22,7 @@ from .shifts import WorkShift
 from .tutorials import Tutorial
 from .users import User, UserGroup, UserOrganization, UserType
 from .knowledge_base import KnowledgeBaseFile
+from .pedagogical_rubric import PedagogicalRubric, PlatformSetting
 
 __all__ = (
     "City",
@@ -49,5 +50,7 @@ __all__ = (
     "UserType",
     "Tutorial",
     "KnowledgeBaseFile",
+    "PedagogicalRubric",
+    "PlatformSetting",
 )
 
