@@ -7,7 +7,7 @@ import { auth } from "@/libs/firebase/firebase";
 import { IAuthSigninResponse } from "@/interfaces/auth";
 import { getErrors } from "@/utils";
 import { ALERT_ERROR } from "@/constants/alerts";
-import { ENDPOINT_AUTH_REFRESH } from "@/constants/endpoints";
+import { ENDPOINT_AUTH_REFRESH, ENDPOINT_AUTH_TOKEN } from "@/constants/endpoints";
 import { Auth } from "firebase/auth";
 import { IErrorResponse } from "@/interfaces/error";
 import { getCookie, setCookie } from "@/utils/auth";
@@ -23,28 +23,38 @@ const api = axios.create({
     signal: abortController.signal,
 });
 
-const remakeRequest = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse | null> => {
-    const { method, url, data, params } = config;
+interface IRetryableRequestConfig extends InternalAxiosRequestConfig {
+    _retry?: boolean;
+}
+
+const remakeRequest = async (config: IRetryableRequestConfig): Promise<AxiosResponse | null> => {
+    const { method, url, data, params, headers } = config;
 
     if (!method || !url) return null;
+
+    const retryOptions: Partial<IRetryableRequestConfig> = {
+        params,
+        headers,
+        _retry: true,
+    };
 
     try {
         switch (method.toUpperCase()) {
             case "GET":
-                return api.get(url, { params }).then(response => response);
+                return await api.get(url, retryOptions);
             case "PATCH":
-                return api.patch(url, data, { params }).then(response => response);
+                return await api.patch(url, data, retryOptions);
             case "PUT":
-                return api.put(url, data, { params }).then(response => response);
+                return await api.put(url, data, retryOptions);
             case "POST":
-                return api.post(url, data, { params }).then(response => response);
+                return await api.post(url, data, retryOptions);
             case "DELETE":
-                return api.delete(url, { params }).then(response => response);
+                return await api.delete(url, retryOptions);
             default:
                 return null;
         }
     } catch (error) {
-        console.error(error);
+        if (process.env.NODE_ENV === "development") console.error(error);
         throw error; // Re-throw the error to be caught by the calling code
     }
 };
@@ -94,9 +104,14 @@ api.interceptors.response.use(
         }
 
         if (status === 401) {
-            if (config.url?.includes(ENDPOINT_AUTH_REFRESH)) {
+            const retryConfig = config as IRetryableRequestConfig;
+            if (retryConfig.url?.includes(ENDPOINT_AUTH_REFRESH)) {
                 console.warn('[EXPIRED TOKEN]: Redirecting...');
-                window.location.replace('/');
+                if (typeof window !== "undefined") window.location.replace('/');
+                return Promise.reject(error);
+            }
+
+            if (retryConfig._retry || retryConfig.url?.includes(ENDPOINT_AUTH_TOKEN)) {
                 return Promise.reject(error);
             }
 
@@ -108,7 +123,13 @@ api.interceptors.response.use(
 
             let email = "";
             const cookiedUser: string | null = getCookie('user');
-            if (cookiedUser) email = JSON.parse(cookiedUser).email;
+            if (cookiedUser) {
+                try {
+                    email = JSON.parse(cookiedUser).email ?? "";
+                } catch {
+                    email = "";
+                }
+            }
 
             const { access_token, refresh_token, id, scopes, user_name, user_id } = response;
             const user = { uid: id, scopes, user_name, email: email, user_id };
@@ -117,7 +138,8 @@ api.interceptors.response.use(
             setCookie('token', access_token);
             setCookie('refresh_token', refresh_token);
 
-            const retryResponse = await remakeRequest(config);
+            retryConfig._retry = true;
+            const retryResponse = await remakeRequest(retryConfig);
             if (!retryResponse) return Promise.reject(error);
 
             return retryResponse;

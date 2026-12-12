@@ -9,30 +9,31 @@ const requiredRubricText = (maxLen: number) =>
 
 export const SchemaPedagogicalRubric = z
     .object({
-        framework_reference: requiredRubricText(255),
-        simple_words_guidance: requiredRubricText(2000),
-        complex_words_guidance: requiredRubricText(2000),
-        narrative_text_guidance: requiredRubricText(2000),
-        narrative_text_min_words: z.coerce
+        curriculum_reference: requiredRubricText(300),
+        age_range: requiredRubricText(50),
+        reading_stage: requiredRubricText(150),
+        words_guidelines: requiredRubricText(1500),
+        complex_words_guidelines: requiredRubricText(1500),
+        text_guidelines: requiredRubricText(1500),
+        target_text_word_count_min: z.coerce
             .number({ invalid_type_error: "toast.errors.form.rubric_min_words_range" })
             .int({ message: "toast.errors.form.rubric_min_words_range" })
             .min(20, { message: "toast.errors.form.rubric_min_words_range" })
             .max(1000, { message: "toast.errors.form.rubric_min_words_range" }),
-        narrative_text_max_words: z.coerce
+        target_text_word_count_max: z.coerce
             .number({ invalid_type_error: "toast.errors.form.rubric_max_words_range" })
             .int({ message: "toast.errors.form.rubric_max_words_range" })
             .min(20, { message: "toast.errors.form.rubric_max_words_range" })
             .max(1000, { message: "toast.errors.form.rubric_max_words_range" }),
-        questions_guidance: requiredRubricText(2000),
-        evaluation_guidance: requiredRubricText(2000),
-        feedback_guidance: requiredRubricText(2000),
+        question_guidelines: requiredRubricText(2000),
+        evaluation_and_feedback_guidelines: requiredRubricText(1500),
     })
     .superRefine((data, ctx) => {
-        if (data.narrative_text_min_words > data.narrative_text_max_words) {
+        if (data.target_text_word_count_min > data.target_text_word_count_max) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
                 message: "toast.errors.form.rubric_min_gt_max",
-                path: ["narrative_text_min_words"],
+                path: ["target_text_word_count_min"],
             });
         }
     });

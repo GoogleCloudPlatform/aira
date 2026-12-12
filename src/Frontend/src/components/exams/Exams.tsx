@@ -92,6 +92,7 @@ const Exams : React.FC = () => {
             title: "form.exam.preview.title",
             subtitle: "form.exam.preview.subtitle",
             formData: {
+                id,
                 schema: SchemaEditExam,
                 defaultValues: () => getExamById(id),
                 category: CATEGORY_EXAMS,
@@ -106,6 +107,7 @@ const Exams : React.FC = () => {
             title: "form.exam.edit.title",
             subtitle: "form.exam.edit.subtitle",
             formData: {
+                id,
                 schema: SchemaEditExam,
                 defaultValues: () => getExamById(id),
                 category: CATEGORY_EXAMS,
@@ -267,7 +269,11 @@ const Exams : React.FC = () => {
 
 
                     <div className="py-5">
-                        <ExamFormHandler key={options.mode} options={options} setOpen={setOpenSheet} />
+                        <ExamFormHandler
+                            key={`${options.mode}-${options.formData && 'id' in options.formData ? options.formData.id ?? '' : ''}`}
+                            options={options}
+                            setOpen={setOpenSheet}
+                        />
                     </div>
                 </SheetContent>
             </Sheet>

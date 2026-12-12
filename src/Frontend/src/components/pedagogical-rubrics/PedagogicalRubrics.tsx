@@ -267,11 +267,11 @@ const PedagogicalRubrics: React.FC = () => {
                                             {rubric.grade}
                                         </td>
                                         <td className="max-w-md px-3 py-3 text-slate-700 dark:text-slate-300">
-                                            {rubric.framework_reference}
+                                            {rubric.curriculum_reference}
                                         </td>
                                         <td className="whitespace-nowrap px-3 py-3 text-slate-700 dark:text-slate-300">
-                                            {rubric.narrative_text_min_words}–
-                                            {rubric.narrative_text_max_words}
+                                            {rubric.target_text_word_count_min}–
+                                            {rubric.target_text_word_count_max}
                                         </td>
                                         <td className="whitespace-nowrap px-3 py-3">
                                             <span

@@ -45,7 +45,10 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
     const t = useTranslations();
     const { locale } = useParams();
     const queryClient = useQueryClient();
-    const { data, isLoading, isFetching} = useQuery<IExamResponse | z.infer<typeof formData.schema>>({ queryKey: ['exam'], queryFn: formData.defaultValues });
+    const { data, isLoading, isFetching } = useQuery<IExamResponse | z.infer<typeof formData.schema>>({
+        queryKey: ['exam', formData.id ?? 'current'],
+        queryFn: formData.defaultValues,
+    });
 
     const { form, resetForm } = useQuestions()
 

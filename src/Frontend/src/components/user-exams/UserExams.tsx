@@ -93,6 +93,7 @@ const UserExams : React.FC<TUserExams> = ({ user_id }) => {
             title: "edit_exam",
             subtitle: "subtitle_view_exam",
             formData: {
+                id,
                 schema: SchemaEditExam,
                 defaultValues: () => getExamById(id),
                 category: CATEGORY_EXAMS,
@@ -107,6 +108,7 @@ const UserExams : React.FC<TUserExams> = ({ user_id }) => {
             title: "edit_exam",
             subtitle: "subtitle_edit_exam",
             formData: {
+                id,
                 schema: SchemaEditExam,
                 defaultValues: () => getExamById(id),
                 category: CATEGORY_EXAMS,
@@ -210,7 +212,11 @@ const UserExams : React.FC<TUserExams> = ({ user_id }) => {
                         null
                     }
                     <div className="py-5">
-                        <ExamFormHandler key={options.mode} options={options} setOpen={setOpenSheet} />
+                        <ExamFormHandler
+                            key={`${options.mode}-${options.formData && 'id' in options.formData ? options.formData.id ?? '' : ''}`}
+                            options={options}
+                            setOpen={setOpenSheet}
+                        />
                     </div>
                 </SheetContent>
             </Sheet>

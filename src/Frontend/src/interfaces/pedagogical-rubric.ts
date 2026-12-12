@@ -14,33 +14,36 @@ export interface IPlatformSettings {
 export interface IPedagogicalRubric {
     grade: string;
     language: TSupportedLanguage;
-    framework_reference: string;
-    simple_words_guidance: string;
-    complex_words_guidance: string;
-    narrative_text_guidance: string;
-    narrative_text_min_words: number;
-    narrative_text_max_words: number;
-    questions_guidance: string;
-    evaluation_guidance: string;
-    feedback_guidance: string;
+    curriculum_reference: string;
+    age_range: string;
+    reading_stage: string;
+    words_guidelines: string;
+    complex_words_guidelines: string;
+    text_guidelines: string;
+    target_text_word_count_min: number;
+    target_text_word_count_max: number;
+    question_guidelines: string;
+    evaluation_and_feedback_guidelines: string;
     is_customized: boolean;
     updated_at: string | null;
 }
 
 export interface IPedagogicalRubricUpdate {
     language: TSupportedLanguage;
-    framework_reference: string;
-    simple_words_guidance: string;
-    complex_words_guidance: string;
-    narrative_text_guidance: string;
-    narrative_text_min_words: number;
-    narrative_text_max_words: number;
-    questions_guidance: string;
-    evaluation_guidance: string;
-    feedback_guidance: string;
+    curriculum_reference: string;
+    age_range: string;
+    reading_stage: string;
+    words_guidelines: string;
+    complex_words_guidelines: string;
+    text_guidelines: string;
+    target_text_word_count_min: number;
+    target_text_word_count_max: number;
+    question_guidelines: string;
+    evaluation_and_feedback_guidelines: string;
 }
 
 export interface IPedagogicalRubricListResponse {
     language: TSupportedLanguage;
+    default_language: TSupportedLanguage;
     items: IPedagogicalRubric[];
 }

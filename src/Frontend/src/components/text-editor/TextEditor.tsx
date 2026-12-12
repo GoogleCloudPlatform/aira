@@ -175,6 +175,10 @@ const TextEditor: React.FC<TextEditorProps> = ({
             return true
         }
 
+        if (questionType === QuestionType.Phrases) {
+            return loading
+        }
+
         if (questionType === 'multiple_choice') {
             return loading || (subject === '' && !useReference)
         }

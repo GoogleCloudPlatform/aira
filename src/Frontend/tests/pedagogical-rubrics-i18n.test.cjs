@@ -63,6 +63,12 @@ test("api.ts 401 refresh retries PUT, forwards params, and returns retried respo
     );
     assert.match(apiSource, /case\s+["']PUT["']\s*:/, "remakeRequest must handle PUT");
     assert.match(apiSource, /params/, "remakeRequest must forward config.params");
+    assert.match(apiSource, /_retry/, "401 refresh must guard against retry loops");
+    assert.match(
+        apiSource,
+        /ENDPOINT_AUTH_TOKEN/,
+        "401 refresh must not retry login credential failures"
+    );
     assert.match(
         apiSource,
         /return\s+retryResponse\b|return\s+data\b/,
@@ -154,12 +160,13 @@ test("pedagogical rubrics admin CRUD routes, endpoints, and i18n keys exist acro
         "pedagogical_rubrics.sheet_title",
         "pedagogical_rubrics.sheet_subtitle",
         "pedagogical_rubrics.field_framework_reference",
+        "pedagogical_rubrics.field_age_range",
+        "pedagogical_rubrics.field_reading_stage",
         "pedagogical_rubrics.field_simple_words",
         "pedagogical_rubrics.field_complex_words",
         "pedagogical_rubrics.field_narrative_text",
         "pedagogical_rubrics.field_questions",
-        "pedagogical_rubrics.field_evaluation",
-        "pedagogical_rubrics.field_feedback",
+        "pedagogical_rubrics.field_evaluation_and_feedback",
         "pedagogical_rubrics.field_min_words",
         "pedagogical_rubrics.field_max_words",
         "pedagogical_rubrics.save_rubric",
@@ -200,5 +207,38 @@ test("pedagogical rubrics admin CRUD routes, endpoints, and i18n keys exist acro
                 `${locale}/toast.json key ${key} must be parameterless for FormMessage`
             );
         }
+    }
+});
+
+test("frontend pedagogical rubric interface and Zod schema match Backend canonical fields", () => {
+    const ifaceSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "interfaces", "pedagogical-rubric.ts"),
+        "utf8"
+    );
+    const schemaSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "forms", "pedagogical-rubric", "schema.ts"),
+        "utf8"
+    );
+    const canonicalFields = [
+        "curriculum_reference",
+        "age_range",
+        "reading_stage",
+        "words_guidelines",
+        "complex_words_guidelines",
+        "text_guidelines",
+        "target_text_word_count_min",
+        "target_text_word_count_max",
+        "question_guidelines",
+        "evaluation_and_feedback_guidelines",
+    ];
+    for (const field of canonicalFields) {
+        assert.ok(
+            ifaceSource.includes(field),
+            `interfaces/pedagogical-rubric.ts missing canonical Backend field ${field}`
+        );
+        assert.ok(
+            schemaSource.includes(field),
+            `forms/pedagogical-rubric/schema.ts missing canonical Backend field ${field}`
+        );
     }
 });

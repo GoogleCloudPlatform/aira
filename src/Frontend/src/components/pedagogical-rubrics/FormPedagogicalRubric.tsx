@@ -44,29 +44,31 @@ const FormPedagogicalRubric: React.FC<FormPedagogicalRubricProps> = ({
     const form = useForm<TPedagogicalRubricFormValues>({
         resolver: zodResolver(SchemaPedagogicalRubric),
         defaultValues: {
-            framework_reference: rubric.framework_reference,
-            simple_words_guidance: rubric.simple_words_guidance,
-            complex_words_guidance: rubric.complex_words_guidance,
-            narrative_text_guidance: rubric.narrative_text_guidance,
-            narrative_text_min_words: rubric.narrative_text_min_words,
-            narrative_text_max_words: rubric.narrative_text_max_words,
-            questions_guidance: rubric.questions_guidance,
-            evaluation_guidance: rubric.evaluation_guidance,
-            feedback_guidance: rubric.feedback_guidance,
+            curriculum_reference: rubric.curriculum_reference,
+            age_range: rubric.age_range,
+            reading_stage: rubric.reading_stage,
+            words_guidelines: rubric.words_guidelines,
+            complex_words_guidelines: rubric.complex_words_guidelines,
+            text_guidelines: rubric.text_guidelines,
+            target_text_word_count_min: rubric.target_text_word_count_min,
+            target_text_word_count_max: rubric.target_text_word_count_max,
+            question_guidelines: rubric.question_guidelines,
+            evaluation_and_feedback_guidelines: rubric.evaluation_and_feedback_guidelines,
         },
     });
 
     useEffect(() => {
         form.reset({
-            framework_reference: rubric.framework_reference,
-            simple_words_guidance: rubric.simple_words_guidance,
-            complex_words_guidance: rubric.complex_words_guidance,
-            narrative_text_guidance: rubric.narrative_text_guidance,
-            narrative_text_min_words: rubric.narrative_text_min_words,
-            narrative_text_max_words: rubric.narrative_text_max_words,
-            questions_guidance: rubric.questions_guidance,
-            evaluation_guidance: rubric.evaluation_guidance,
-            feedback_guidance: rubric.feedback_guidance,
+            curriculum_reference: rubric.curriculum_reference,
+            age_range: rubric.age_range,
+            reading_stage: rubric.reading_stage,
+            words_guidelines: rubric.words_guidelines,
+            complex_words_guidelines: rubric.complex_words_guidelines,
+            text_guidelines: rubric.text_guidelines,
+            target_text_word_count_min: rubric.target_text_word_count_min,
+            target_text_word_count_max: rubric.target_text_word_count_max,
+            question_guidelines: rubric.question_guidelines,
+            evaluation_and_feedback_guidelines: rubric.evaluation_and_feedback_guidelines,
         });
     }, [rubric, form]);
 
@@ -107,38 +109,33 @@ const FormPedagogicalRubric: React.FC<FormPedagogicalRubricProps> = ({
     const textareaFields: Array<{
         name: keyof Pick<
             TPedagogicalRubricFormValues,
-            | "simple_words_guidance"
-            | "complex_words_guidance"
-            | "narrative_text_guidance"
-            | "questions_guidance"
-            | "evaluation_guidance"
-            | "feedback_guidance"
+            | "words_guidelines"
+            | "complex_words_guidelines"
+            | "text_guidelines"
+            | "question_guidelines"
+            | "evaluation_and_feedback_guidelines"
         >;
         labelKey: string;
     }> = [
         {
-            name: "simple_words_guidance",
+            name: "words_guidelines",
             labelKey: "pedagogical_rubrics.field_simple_words",
         },
         {
-            name: "complex_words_guidance",
+            name: "complex_words_guidelines",
             labelKey: "pedagogical_rubrics.field_complex_words",
         },
         {
-            name: "narrative_text_guidance",
+            name: "text_guidelines",
             labelKey: "pedagogical_rubrics.field_narrative_text",
         },
         {
-            name: "questions_guidance",
+            name: "question_guidelines",
             labelKey: "pedagogical_rubrics.field_questions",
         },
         {
-            name: "evaluation_guidance",
-            labelKey: "pedagogical_rubrics.field_evaluation",
-        },
-        {
-            name: "feedback_guidance",
-            labelKey: "pedagogical_rubrics.field_feedback",
+            name: "evaluation_and_feedback_guidelines",
+            labelKey: "pedagogical_rubrics.field_evaluation_and_feedback",
         },
     ];
 
@@ -170,7 +167,7 @@ const FormPedagogicalRubric: React.FC<FormPedagogicalRubricProps> = ({
 
                 <FormField
                     control={form.control}
-                    name="framework_reference"
+                    name="curriculum_reference"
                     render={({ field }) => (
                         <FormItem className="space-y-1.5">
                             <FormLabel className="text-slate-800 dark:text-slate-100">
@@ -191,7 +188,49 @@ const FormPedagogicalRubric: React.FC<FormPedagogicalRubricProps> = ({
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <FormField
                         control={form.control}
-                        name="narrative_text_min_words"
+                        name="age_range"
+                        render={({ field }) => (
+                            <FormItem className="space-y-1.5">
+                                <FormLabel className="text-slate-800 dark:text-slate-100">
+                                    {t("pedagogical_rubrics.field_age_range")}
+                                </FormLabel>
+                                <FormControl>
+                                    <Input
+                                        {...field}
+                                        disabled={isSubmitting}
+                                        className="text-slate-900 dark:text-slate-100"
+                                    />
+                                </FormControl>
+                                <FormMessage />
+                            </FormItem>
+                        )}
+                    />
+
+                    <FormField
+                        control={form.control}
+                        name="reading_stage"
+                        render={({ field }) => (
+                            <FormItem className="space-y-1.5">
+                                <FormLabel className="text-slate-800 dark:text-slate-100">
+                                    {t("pedagogical_rubrics.field_reading_stage")}
+                                </FormLabel>
+                                <FormControl>
+                                    <Input
+                                        {...field}
+                                        disabled={isSubmitting}
+                                        className="text-slate-900 dark:text-slate-100"
+                                    />
+                                </FormControl>
+                                <FormMessage />
+                            </FormItem>
+                        )}
+                    />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <FormField
+                        control={form.control}
+                        name="target_text_word_count_min"
                         render={({ field }) => (
                             <FormItem className="space-y-1.5">
                                 <FormLabel className="text-slate-800 dark:text-slate-100">
@@ -214,7 +253,7 @@ const FormPedagogicalRubric: React.FC<FormPedagogicalRubricProps> = ({
 
                     <FormField
                         control={form.control}
-                        name="narrative_text_max_words"
+                        name="target_text_word_count_max"
                         render={({ field }) => (
                             <FormItem className="space-y-1.5">
                                 <FormLabel className="text-slate-800 dark:text-slate-100">

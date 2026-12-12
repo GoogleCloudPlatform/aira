@@ -1,3 +1,4 @@
+import { AxiosResponse } from "axios";
 import { api } from "@/api/api";
 import { getURL } from "@/utils";
 import {
@@ -12,9 +13,16 @@ import {
     TSupportedLanguage,
 } from "@/interfaces/pedagogical-rubric";
 
+function unwrapData<T>(response: AxiosResponse<T> | undefined): T {
+    if (!response || response.data === undefined) {
+        throw new Error("Empty API response");
+    }
+    return response.data;
+}
+
 export async function getPlatformSettings(): Promise<IPlatformSettings> {
     const response = await api.get(ENDPOINT_PEDAGOGICAL_RUBRICS_SETTINGS);
-    return response.data;
+    return unwrapData(response);
 }
 
 export async function updatePlatformSettings(
@@ -23,7 +31,7 @@ export async function updatePlatformSettings(
     const response = await api.put(ENDPOINT_PEDAGOGICAL_RUBRICS_SETTINGS, {
         default_language,
     });
-    return response.data;
+    return unwrapData(response);
 }
 
 export async function listPedagogicalRubrics(
@@ -33,7 +41,7 @@ export async function listPedagogicalRubrics(
         ? getURL(ENDPOINT_PEDAGOGICAL_RUBRICS, { language })
         : ENDPOINT_PEDAGOGICAL_RUBRICS;
     const response = await api.get(url);
-    return response.data;
+    return unwrapData(response);
 }
 
 export async function getPedagogicalRubric(
@@ -43,7 +51,7 @@ export async function getPedagogicalRubric(
     const base = `${ENDPOINT_PEDAGOGICAL_RUBRICS}/${encodeURIComponent(grade)}`;
     const url = language ? getURL(base, { language }) : base;
     const response = await api.get(url);
-    return response.data;
+    return unwrapData(response);
 }
 
 export async function upsertPedagogicalRubric(
@@ -52,7 +60,7 @@ export async function upsertPedagogicalRubric(
 ): Promise<IPedagogicalRubric> {
     const url = `${ENDPOINT_PEDAGOGICAL_RUBRICS}/${encodeURIComponent(grade)}`;
     const response = await api.put(url, payload);
-    return response.data;
+    return unwrapData(response);
 }
 
 export async function resetPedagogicalRubric(
@@ -62,5 +70,5 @@ export async function resetPedagogicalRubric(
     const base = `${ENDPOINT_PEDAGOGICAL_RUBRICS}/${encodeURIComponent(grade)}`;
     const url = getURL(base, { language });
     const response = await api.delete(url);
-    return response.data;
+    return unwrapData(response);
 }
