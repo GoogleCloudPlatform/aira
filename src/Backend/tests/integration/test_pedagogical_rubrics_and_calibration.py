@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 import typing
+import uuid
 
 import fastapi
 import httpx
@@ -12,6 +13,7 @@ import injector
 import pytest
 from api import factory, models, ports
 from api.adapters.google import generative_ai
+from api.domain.pedagogical_rubrics import SupportedLanguage
 from api.domain.service import process_result
 from api.helpers import auth, prompt_safety, util
 from api.helpers.schemas import TokenData
@@ -694,3 +696,225 @@ def test_prompt_safety_localized_fallbacks_and_rubric_breakout_detection() -> No
     )
     assert is_ok is False
     assert fb_en == prompt_safety.get_empty_answer_fallback("en-US")
+
+
+# ---------------------------------------------------------------------------
+# Slice 4 — Multi-idiom Cloud STT v2, phonemes, & scoring tests
+# ---------------------------------------------------------------------------
+
+
+def test_stt_v2_and_chirp_match_recognizers_by_model_and_language_codes(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_storage: ports.Storage,
+) -> None:
+    """STT v2 and Chirp never reuse a pt-BR recognizer when language is en-US/es-ES."""
+    from types import SimpleNamespace
+
+    import google.cloud.speech_v2 as speech
+    from api.adapters.google import speech_to_text_v2
+
+    created_languages: list[list[str]] = []
+
+    class _FakeAsyncClient:
+        def __init__(self, **_kwargs: typing.Any) -> None:
+            pass
+
+    class _FakeSyncClient:
+        def __init__(self, **_kwargs: typing.Any) -> None:
+            pass
+
+        def list_recognizers(self, *, request: typing.Any) -> list[typing.Any]:
+            del request
+            return [
+                SimpleNamespace(
+                    model="latest_long",
+                    language_codes=["pt-BR"],
+                    name="projects/p/locations/global/recognizers/pt-long",
+                ),
+                SimpleNamespace(
+                    model="latest_short",
+                    language_codes=["pt-BR"],
+                    name="projects/p/locations/global/recognizers/pt-short",
+                ),
+                SimpleNamespace(
+                    model="chirp_3",
+                    language_codes=["pt-BR"],
+                    name="projects/p/locations/us/recognizers/pt-chirp3",
+                ),
+            ]
+
+        def create_recognizer(self, *, request: typing.Any) -> typing.Any:
+            langs = list(request.recognizer.language_codes)
+            created_languages.append(langs)
+            rec_name = (
+                f"{request.parent}/recognizers/{request.recognizer.model}-{langs[0]}"
+            )
+
+            class _Op:
+                def result(self, timeout: int | None = None) -> typing.Any:
+                    del timeout
+                    return SimpleNamespace(name=rec_name)
+
+            return _Op()
+
+    monkeypatch.setattr(speech, "SpeechAsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(speech, "SpeechClient", _FakeSyncClient)
+    monkeypatch.setattr(speech_to_text_v2.SpeechToTextV2, "_RECOGNIZER_CACHE", {})
+    monkeypatch.setattr(speech_to_text_v2.SpeechToTextV2Chirp, "_RECOGNIZER_CACHE", {})
+
+    stt_en = speech_to_text_v2.SpeechToTextV2(
+        project_id="test-project",
+        creds_path="",
+        storage=mock_storage,
+        language="en-US",
+    )
+    assert stt_en.recognizer_name["latest_long"].endswith("latest_long-en-US")
+    assert stt_en.recognizer_name["latest_short"].endswith("latest_short-en-US")
+
+    chirp_es = speech_to_text_v2.SpeechToTextV2Chirp(
+        project_id="test-project",
+        creds_path="",
+        storage=mock_storage,
+        language="es-ES",
+        region="us",
+        model_type="chirp_3",
+    )
+    assert chirp_es.recognizer_name.endswith("chirp_3-es-ES")
+    assert created_languages == [["en-US"], ["en-US"], ["es-ES"]]
+
+
+def test_phonemes_espeak_mapping_spanish_punctuation_and_english_spelling() -> None:
+    """Verify BCP-47 -> espeak mapping, ¿/¡ stripping, ASCII digits, & en-US words."""
+    from api.domain.service import phonemes
+
+    assert phonemes.resolve_espeak_language("pt-BR") == "pt-br"
+    assert phonemes.resolve_espeak_language("en-US") == "en-us"
+    assert phonemes.resolve_espeak_language("es-ES") == "es"
+
+    # Spanish inverted punctuation stripped for PHRASES comparison.
+    count_es, cleaned_es = process_result.get_right_count_user_result(
+        ["cómo", "estás"],
+        "¿cómo estás!",
+        models.QuestionType.PHRASES.value,
+        language="es-ES",
+    )
+    assert count_es == 2
+    assert cleaned_es == ["cómo", "estás"]
+
+    # English valid short words ('a', 'I', 'as') must not be stripped as PT articles.
+    assert util.clear_spelling_words(["a", "cat", "as", "big"], language="en-US") == [
+        "a",
+        "cat",
+        "as",
+        "big",
+    ]
+
+    # Non-ASCII Unicode digits or unknown languages never raise KeyError.
+    assert util.convert_number_to_written_text("٢", "pt-BR") == ["٢"]
+    assert util.convert_number_to_written_text("12", "fr-FR") == ["12"]
+
+
+@pytest.mark.asyncio
+async def test_kb_processor_forwards_platform_language_to_stt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KBProcessorService resolves active platform language for audio STT."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import ffmpeg
+    from api import dependencies
+    from api.domain.service import knowledge_base_processor
+
+    file_id = uuid.uuid4()
+    kb_file = SimpleNamespace(
+        id=file_id,
+        status="pending",
+        bucket_name="kb-bucket",
+        file_path="kb/clip.mp3",
+        content_type="audio/mpeg",
+        filename="clip.mp3",
+        extracted_text=None,
+        error_message=None,
+    )
+
+    class _FakeRepo:
+        async def get(self, _fid: uuid.UUID) -> typing.Any:
+            return kb_file
+
+    class _FakeUoW:
+        knowledge_base_repository = _FakeRepo()
+
+        async def __aenter__(self) -> _FakeUoW:
+            return self
+
+        async def __aexit__(self, *_a: typing.Any) -> None:
+            return None
+
+        async def commit(self) -> None:
+            return None
+
+    class _FakeStorage:
+        async def download(self, _uri: str, _name: str) -> str:
+            return "/tmp/fake_kb_input.mp3"
+
+        async def upload_by_file(self, _dest: str, _src: str) -> None:
+            return None
+
+        async def delete(self, _path: str) -> None:
+            return None
+
+    class _FakePlatformLang:
+        async def __call__(self) -> SupportedLanguage:
+            return SupportedLanguage.EN_US
+
+    captured_stt_languages: list[str] = []
+    fake_stt = SimpleNamespace(process=AsyncMock(return_value="hello world"))
+
+    def _fake_get_stt(
+        _version: str,
+        _settings: typing.Any,
+        _storage: typing.Any,
+        language: str = "pt-BR",
+    ) -> typing.Any:
+        captured_stt_languages.append(language)
+        return fake_stt
+
+    class _FakeFFmpegChain:
+        def output(self, *_a: typing.Any, **_kw: typing.Any) -> _FakeFFmpegChain:
+            return self
+
+        def overwrite_output(self) -> _FakeFFmpegChain:
+            return self
+
+        def run(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        ffmpeg,
+        "input",
+        lambda *_a, **_kw: _FakeFFmpegChain(),
+    )
+    monkeypatch.setattr(
+        ffmpeg,
+        "probe",
+        lambda *_a, **_kw: {"format": {"duration": "12.5"}},
+    )
+    monkeypatch.setattr(dependencies, "get_speech_to_text", _fake_get_stt)
+
+    fake_gen_ai = SimpleNamespace(
+        generate_description=AsyncMock(return_value="audio summary"),
+        index_document=AsyncMock(return_value=None),
+    )
+    svc = knowledge_base_processor.KBProcessorService(
+        uow_builder=lambda: _FakeUoW(),  # type: ignore[arg-type]
+        settings=Settings({"stt_version": "v2chirp"}),
+        storage_factory=lambda _bucket: _FakeStorage(),  # type: ignore[arg-type]
+        gen_ai=fake_gen_ai,  # type: ignore[arg-type]
+        get_platform_language=_FakePlatformLang(),  # type: ignore[arg-type]
+    )
+    await svc.process_file(file_id)
+
+    assert captured_stt_languages == ["en-US"]
+    assert kb_file.status == "completed"
+    assert kb_file.transcription == "hello world"

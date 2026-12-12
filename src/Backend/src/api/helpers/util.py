@@ -137,14 +137,14 @@ word_dict = {
 
 def convert_number_to_written_text(word: str, language: str = "pt-BR") -> list[str]:
     """
-    Convert decimal numbers to written text.
-
-    :param word: the word that is in decimal format.
-    :param language: the language that should be used to convert.
-
-    :returns: the word in written format.
+    Convert ASCII decimal numbers to written text safely across supported locales.
     """
-    return [word_dict[language][letter] for letter in word]
+    lang_map = word_dict.get(language)
+    if not lang_map or not word.isascii():
+        return [word]
+    if any(letter not in lang_map for letter in word):
+        return [word]
+    return [lang_map[letter] for letter in word]
 
 
 def check_spelling_or_syllables(sentence: list[str]) -> int:
@@ -167,10 +167,27 @@ def check_spelling_or_syllables(sentence: list[str]) -> int:
     return 0  # Normal
 
 
-def clear_spelling_words(sentence: list[str]) -> list[str]:
-    articles = {"os", "as"}
+def clear_spelling_words(
+    sentence: list[str],
+    language: str = "pt-BR",
+) -> list[str]:
     match check_spelling_or_syllables(sentence):
         case -1:
+            if language == "en-US":
+                allowed_short = {"a", "i"}
+                return [
+                    word
+                    for word in sentence
+                    if len(word) > 1 or word.lower() in allowed_short
+                ]
+            if language == "es-ES":
+                allowed_short = {"a", "y", "o", "e", "u"}
+                return [
+                    word
+                    for word in sentence
+                    if len(word) > 1 or word.lower() in allowed_short
+                ]
+            articles = {"os", "as"}
             return [word for word in sentence if len(word) > 1 and word not in articles]
         case _:
             return sentence

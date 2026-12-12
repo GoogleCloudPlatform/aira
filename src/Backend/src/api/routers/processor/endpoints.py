@@ -412,7 +412,9 @@ async def process(  # noqa: PLR0915
         default_chirp = "chirp_3" if upgrade_enabled else "chirp"
         model_type = settings.get("stt_chirp_model") or default_chirp
         version = "v2chirp"
-    speech = dependencies.get_speech_to_text(version, settings, storage)
+    speech = dependencies.get_speech_to_text(
+        version, settings, storage, language=platform_language.value
+    )
     tts_words = await speech.process(
         phrases_id=data.phrase_set_id,
         path=f"gs://{file_data}",
@@ -463,7 +465,10 @@ async def process(  # noqa: PLR0915
             user_result = tts_words.split()
         case _:
             right_count, user_result = process_result.get_right_count_user_result(
-                data.words, tts_words, authoritative_question_type
+                data.words,
+                tts_words,
+                authoritative_question_type,
+                language=platform_language.value,
             )
 
     async with uow_builder() as uow:

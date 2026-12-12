@@ -99,12 +99,12 @@ def test_publishing_doc_omits_default_admin_password() -> None:
 
 
 def test_alembic_revision_chain_remains_single_head() -> None:
-    """Legacy revision 818ae2edd204 stays linked and c9f4e2a1b7d3 is the sole head."""
+    """Legacy 818ae2edd204 and c9f4e2a1b7d3 stay linked under the single head."""
     config = AlembicConfig(str(BACKEND_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
     script_dir = ScriptDirectory.from_config(config)
 
-    assert script_dir.get_heads() == ["c9f4e2a1b7d3"]
+    assert script_dir.get_heads() == ["e4a7c2b91f30"]
 
     legacy_rev = script_dir.get_revision("818ae2edd204")
     assert legacy_rev is not None
@@ -113,6 +113,10 @@ def test_alembic_revision_chain_remains_single_head() -> None:
     remediation_rev = script_dir.get_revision("c9f4e2a1b7d3")
     assert remediation_rev is not None
     assert remediation_rev.down_revision == "a8f0b99f1234"
+
+    rubrics_rev = script_dir.get_revision("e4a7c2b91f30")
+    assert rubrics_rev is not None
+    assert rubrics_rev.down_revision == "c9f4e2a1b7d3"
 
 
 def test_legacy_818ae2edd204_migration_is_noop() -> None:

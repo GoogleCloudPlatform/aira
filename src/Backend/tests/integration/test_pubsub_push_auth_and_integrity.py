@@ -242,7 +242,7 @@ def _stub_stt(
     monkeypatch.setattr(
         dependencies,
         "get_speech_to_text",
-        lambda version, settings, storage: fake_stt,
+        lambda version, settings, storage, **_kw: fake_stt,
     )
     return process_mock
 
@@ -766,7 +766,7 @@ async def test_valid_pubsub_pipeline_converts_and_grades_pending_row_once(
     monkeypatch.setattr(
         process_result,
         "get_right_count_user_result",
-        lambda words, tts_words, _qt: (len(tts_words.split()), tts_words.split()),
+        lambda words, tts_words, _qt, **_kw: (len(tts_words.split()), tts_words.split()),
     )
 
     euq, _eu, org, group = await _seed_exam_user_question(

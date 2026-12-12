@@ -153,10 +153,12 @@ def test_speech_to_text_v2_uses_global_endpoint_and_caches_recognizers(
             return [
                 SimpleNamespace(
                     model="latest_long",
+                    language_codes=["pt-BR"],
                     name="projects/test-project/locations/global/recognizers/long-1",
                 ),
                 SimpleNamespace(
                     model="latest_short",
+                    language_codes=["pt-BR"],
                     name="projects/test-project/locations/global/recognizers/short-1",
                 ),
             ]
@@ -204,6 +206,7 @@ def test_speech_to_text_v2_chirp_uses_regional_endpoint_and_caches_recognizer(
             return [
                 SimpleNamespace(
                     model="chirp_3",
+                    language_codes=["pt-BR"],
                     name="projects/test-project/locations/us/recognizers/chirp3-1",
                 )
             ]

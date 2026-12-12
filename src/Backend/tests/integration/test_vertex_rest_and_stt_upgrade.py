@@ -139,6 +139,7 @@ def test_characterization_backend_stt_chirp_current_defaults(
             return [
                 SimpleNamespace(
                     model="chirp",
+                    language_codes=["pt-BR"],
                     name="projects/test-project/locations/us-central1/recognizers/c1",
                 )
             ]
@@ -825,6 +826,7 @@ async def test_speech_to_text_v2_chirp_multi_segment_iterates_all_and_hoists_tai
             return [
                 SimpleNamespace(
                     model="chirp_3",
+                    language_codes=["pt-BR"],
                     name="projects/test-project/locations/us/recognizers/c3",
                 )
             ]
@@ -902,6 +904,7 @@ async def test_speech_to_text_v2_chirp_empty_results_returns_empty_without_rerun
             return [
                 SimpleNamespace(
                     model="chirp_3",
+                    language_codes=["pt-BR"],
                     name="projects/test-project/locations/us/recognizers/c3",
                 )
             ]
@@ -956,10 +959,12 @@ def test_stt_chirp_activates_chirp3_us_behind_flag_and_omits_options_on_global(
             return [
                 SimpleNamespace(
                     model="chirp_3",
+                    language_codes=["pt-BR"],
                     name=f"{request.parent}/recognizers/c3",
                 ),
                 SimpleNamespace(
                     model="chirp",
+                    language_codes=["pt-BR"],
                     name=f"{request.parent}/recognizers/c1",
                 ),
             ]
@@ -1257,6 +1262,7 @@ async def test_stt_chirp_raises_on_file_error_validates_inputs_and_cleans_tmp(
             return [
                 SimpleNamespace(
                     model="chirp_3",
+                    language_codes=["pt-BR"],
                     name="projects/test-project/locations/us/recognizers/c3",
                 )
             ]

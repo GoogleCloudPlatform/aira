@@ -1,23 +1,34 @@
+"""Word and phrase result scoring with multi-idiom phonetic & punctuation support."""
+
+from __future__ import annotations
+
 from api import models
 from api.domain.service import phonemes
 from api.helpers import util
 
 
 def get_right_count_user_result(
-    words: list[str], tts_words: str, question_type: str | None
+    words: list[str],
+    tts_words: str,
+    question_type: str | None,
+    language: str = "pt-BR",
 ) -> tuple[int, list[str]]:
     transcripts = (
         tts_words.replace(".", " ")
         .replace(",", "")
         .replace("!", "")
         .replace("?", "")
+        .replace("¡", "")
+        .replace("¿", "")
         .strip()
         .split()
     )
     match question_type:
         case models.QuestionType.WORDS.value | models.QuestionType.COMPLEX_WORDS.value:
-            data_words = phonemes.phonemize_data_list(words)
-            data_transcript = phonemes.phonemize_data_list(transcripts)
+            data_words = phonemes.phonemize_data_list(words, language=language)
+            data_transcript = phonemes.phonemize_data_list(
+                transcripts, language=language
+            )
             right_words, clean_transcripts = _compare_list_string(
                 data_words, data_transcript, words, transcripts
             )
@@ -27,7 +38,7 @@ def get_right_count_user_result(
             right_words, clean_transcripts = _compare_list_string(
                 data_words, data_transcript, words, transcripts
             )
-            right_words = util.clear_spelling_words(right_words)
+            right_words = util.clear_spelling_words(right_words, language=language)
     return len(right_words), clean_transcripts
 
 

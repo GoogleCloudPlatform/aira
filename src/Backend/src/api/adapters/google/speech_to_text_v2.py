@@ -90,11 +90,17 @@ class SpeechToTextV2(ports.SpeechToText):
             found_name: str | None = None
             recognizer: speech.Recognizer
             for recognizer in recognizers:
+                lang_codes = getattr(recognizer, "language_codes", None) or ()
                 if recognizer.model in {"latest_long", "latest_short"}:
-                    self._RECOGNIZER_CACHE[
-                        (self.project_id, self.region, language, recognizer.model)
-                    ] = recognizer.name
-                if recognizer.model == model_type and found_name is None:
+                    for rec_lang in lang_codes:
+                        self._RECOGNIZER_CACHE[
+                            (self.project_id, self.region, rec_lang, recognizer.model)
+                        ] = recognizer.name
+                if (
+                    recognizer.model == model_type
+                    and language in lang_codes
+                    and found_name is None
+                ):
                     found_name = recognizer.name
             if found_name is not None:
                 return found_name
@@ -371,7 +377,8 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
             recognizers = sync_client.list_recognizers(request=list_request)
             recognizer: speech.Recognizer
             for recognizer in recognizers:
-                if recognizer.model == self.model_type:
+                lang_codes = getattr(recognizer, "language_codes", None) or ()
+                if recognizer.model == self.model_type and language in lang_codes:
                     self._RECOGNIZER_CACHE[cache_key] = recognizer.name
                     return recognizer.name
 

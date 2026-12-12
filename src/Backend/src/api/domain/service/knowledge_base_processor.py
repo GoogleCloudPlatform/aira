@@ -19,11 +19,13 @@ class KBProcessorService:
         settings: typings.Settings,
         storage_factory: ports.StorageFactory,
         gen_ai: ports.GenAI,
+        get_platform_language: ports.GetPlatformLanguage | None = None,
     ):
         self.uow_builder = uow_builder
         self.settings = settings
         self.storage_factory = storage_factory
         self.gen_ai = gen_ai
+        self.get_platform_language = get_platform_language
 
     async def process_file(self, file_id: uuid.UUID) -> None:
         bucket_name = None
@@ -92,9 +94,17 @@ class KBProcessorService:
                 except Exception:
                     duration = 3600  # 1 hour fallback
 
-                # Call Google Speech-to-Text v2
+                # Call Google Speech-to-Text v2 using active platform language
+                stt_language = "pt-BR"
+                if self.get_platform_language is not None:
+                    try:
+                        stt_language = (await self.get_platform_language()).value
+                    except Exception:
+                        logger.warning(
+                            "Failed to resolve platform language for KB STT; using pt-BR."
+                        )
                 speech = dependencies.get_speech_to_text(
-                    "v2", self.settings, storage
+                    "v2", self.settings, storage, language=stt_language
                 )
                 gcs_uri = f"gs://{bucket_name}/{temp_gcs_path}"
 

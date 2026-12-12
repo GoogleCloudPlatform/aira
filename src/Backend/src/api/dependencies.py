@@ -222,6 +222,7 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
         settings: Settings,
         storage_factory: ports.StorageFactory,
         gen_ai: ports.GenAI,
+        get_platform_language: ports.GetPlatformLanguage,
     ) -> KBProcessorService:
         """
         Provides the Knowledge Base processor service.
@@ -231,6 +232,7 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
             settings=settings,
             storage_factory=storage_factory,
             gen_ai=gen_ai,
+            get_platform_language=get_platform_language,
         )
 
 
@@ -972,6 +974,7 @@ def get_speech_to_text(
     version: str,
     settings: Settings,
     storage: ports.Storage,
+    language: str = "pt-BR",
 ) -> ports.SpeechToText:
     """
     Get the speech to text.
@@ -985,12 +988,14 @@ def get_speech_to_text(
                 project_id=settings.get("project_id", ""),
                 creds_path=creds_path,
                 storage=storage,
+                language=language,
             )
         case "v1":
             return google.SpeechToText(
                 project_id=settings.get("project_id", ""),
                 creds_path=creds_path,
                 storage=storage,
+                language=language,
             )
         case "v2chirp":
             upgrade_enabled = is_gemini_4_upgrade_enabled(settings)
@@ -1000,6 +1005,7 @@ def get_speech_to_text(
                 project_id=settings.get("project_id", ""),
                 creds_path=creds_path,
                 storage=storage,
+                language=language,
                 region=settings.get("stt_chirp_location") or default_region,
                 model_type=settings.get("stt_chirp_model") or default_model,
             )
