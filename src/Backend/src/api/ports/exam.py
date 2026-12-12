@@ -99,6 +99,18 @@ class ListExams(abc.ABC):
         """
 
 
+class ListAvailableExamGrades(abc.ABC):
+    """
+    Query to list canonical grades that have at least one associated class.
+    """
+
+    @abc.abstractmethod
+    async def __call__(self) -> list[models.Grades]:
+        """
+        Return distinct canonical Grades with >=1 Group in pedagogical order.
+        """
+
+
 class ListPendingExams(abc.ABC):
     """
     Query to get all exams pending for a user.

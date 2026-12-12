@@ -270,3 +270,83 @@ async def test_characterization_exam_create_requires_admin_auth(
         "/api/v1/exams", json=payload, headers=headers
     )
     assert r_non_admin.status_code == 401
+
+
+async def _clear_all_groups(session_factory: SessionFactory) -> None:
+    """Clear persistent Group rows for deterministic global available-grades tests."""
+    async with session_factory() as session:
+        await session.execute(sa.delete(models.Group))
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_available_grades_requires_admin_auth(
+    unauthenticated_client: AsyncClient,
+    session_factory: SessionFactory,
+) -> None:
+    """GET /api/v1/exams/available-grades requires admin scope (403/401)."""
+    r_unauth = await unauthenticated_client.get("/api/v1/exams/available-grades")
+    assert r_unauth.status_code == 403
+
+    for scope in ("exam.list", "user"):
+        headers = await _create_auth_headers_with_scopes(
+            unauthenticated_client, session_factory, scopes=[scope]
+        )
+        r_non_admin = await unauthenticated_client.get(
+            "/api/v1/exams/available-grades", headers=headers
+        )
+        assert r_non_admin.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_available_grades_returns_empty_when_no_groups_exist(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+) -> None:
+    """Returns empty list when no groups exist even if orphan Series rows exist."""
+    await _clear_all_groups(session_factory)
+    await _get_or_create_series(session_factory, models.Grades.FIFTH_FUND.value)
+
+    resp = await client.get("/api/v1/exams/available-grades")
+    assert resp.status_code == 200
+    assert resp.json() == {"items": []}
+
+
+@pytest.mark.asyncio
+async def test_available_grades_deduplicates_filters_non_canonical_and_orders(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+) -> None:
+    """Returns deduplicated canonical grades in pedagogical order, no custom series."""
+    await _clear_all_groups(session_factory)
+    try:
+        await _create_group_for_series_name(
+            session_factory, models.Grades.THIRD_HS.value
+        )
+        await _create_group_for_series_name(
+            session_factory, models.Grades.THIRD_HS.value
+        )
+        await _create_group_for_series_name(
+            session_factory, models.Grades.FIRST_HS.value
+        )
+        await _create_group_for_series_name(session_factory, "EJA Especial")
+        await _create_group_for_series_name(
+            session_factory, models.Grades.SECOND_FUND.value
+        )
+        await _create_group_for_series_name(
+            session_factory, models.Grades.FIRST_FUND.value
+        )
+
+        resp = await client.get("/api/v1/exams/available-grades")
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "items": [
+                models.Grades.FIRST_FUND.value,
+                models.Grades.SECOND_FUND.value,
+                models.Grades.FIRST_HS.value,
+                models.Grades.THIRD_HS.value,
+            ]
+        }
+    finally:
+        await _clear_all_groups(session_factory)
+

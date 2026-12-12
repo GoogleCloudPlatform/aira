@@ -61,6 +61,25 @@ async def list_resources(
     )
 
 
+# Source: https://fastapi.tiangolo.com/tutorial/path-params/#order-matters
+# Static /available-grades route MUST be declared before dynamic /{exam_id}.
+@router.get(
+    "/available-grades",
+    dependencies=[fastapi.Security(auth.get_token, scopes=["admin"])],
+    response_model=schemas.AvailableExamGrades,
+)
+async def list_available_grades(
+    list_available_exam_grades: ports.ListAvailableExamGrades = (
+        fastapi_injector.Injected(ports.ListAvailableExamGrades)
+    ),
+) -> schemas.AvailableExamGrades:
+    """
+    List canonical grades that currently have at least one associated class.
+    """
+    grades = await list_available_exam_grades()
+    return schemas.AvailableExamGrades(items=grades)
+
+
 @router.get(
     "/{exam_id}",
     dependencies=[fastapi.Security(auth.get_token, scopes=["admin"])],

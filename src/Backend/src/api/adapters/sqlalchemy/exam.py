@@ -79,6 +79,27 @@ class ExamRepository(ports.ExamRepository):
         await self._session.delete(exam_model)
 
 
+class ListAvailableExamGrades(ports.ListAvailableExamGrades):
+    """
+    Query to list canonical grades that have at least one associated class.
+    """
+
+    def __init__(self, session_factory: typings.SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    async def __call__(self) -> list[models.Grades]:
+        # Source: https://docs.sqlalchemy.org/en/20/core/selectable.html#sqlalchemy.sql.expression.Select.distinct
+        stmt = (
+            sa.select(models.Series.name)
+            .join(models.Group, models.Group.series_id == models.Series.id)
+            .distinct()
+        )
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
+            active_names = set(result.scalars().all())
+        return [grade for grade in models.Grades if grade.value in active_names]
+
+
 class GetExam(ports.GetExam):
     """
     Get exam by its name.

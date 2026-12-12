@@ -361,6 +361,18 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
 
     @injector.provider
     @injector.singleton
+    def provide_list_available_exam_grades(
+        self, session_factory: SessionFactory
+    ) -> ports.ListAvailableExamGrades:
+        """
+        Provides sqlalchemy list available exam grades.
+        """
+        return exam.ListAvailableExamGrades(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
     def provide_list_exams(self, session_factory: SessionFactory) -> ports.ListExams:
         """
         Provides sqlalchemy list users.

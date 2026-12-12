@@ -68,6 +68,14 @@ class Exam(pydantic.BaseModel):
         orm_mode = True
 
 
+class AvailableExamGrades(pydantic.BaseModel):
+    """
+    Schema for canonical grades that currently have at least one class.
+    """
+
+    items: list[models.Grades]
+
+
 class ExamList(pydantic.BaseModel):
     """
     Schema related to the exam request.
