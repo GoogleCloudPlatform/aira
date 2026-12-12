@@ -2,6 +2,7 @@
 Module with the implementation of speech to text
 """
 
+import contextlib
 import datetime
 import logging
 import os
@@ -20,7 +21,10 @@ from api import ports
 from api.helpers import util
 
 TOTAL_TIME = datetime.timedelta(seconds=61)
-_VALID_STT_REGION_RE = re.compile(r"^[a-z0-9-]+$")
+_VALID_STT_REGION_RE = re.compile(r"^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+_VALID_STT_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$")
+_VALID_STT_MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_MAX_STT_RERUNS = 5
 
 
 logger = logging.getLogger(__name__)
@@ -312,13 +316,21 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
             self.credentials = service_account.Credentials.from_service_account_file(
                 creds_path
             )
+        normalized_project = (project_id or "").strip()
+        if not normalized_project or not _VALID_STT_PROJECT_RE.fullmatch(
+            normalized_project
+        ):
+            raise ValueError(f"Invalid Speech-to-Text project_id: {project_id!r}")
         normalized_region = (region or "").strip().lower()
         if not normalized_region or not _VALID_STT_REGION_RE.fullmatch(
             normalized_region
         ):
             raise ValueError(f"Invalid Speech-to-Text region: {region!r}")
+        normalized_model = (model_type or "").strip() or "chirp_3"
+        if not _VALID_STT_MODEL_RE.fullmatch(normalized_model):
+            raise ValueError(f"Invalid Speech-to-Text model_type: {model_type!r}")
         self.region = normalized_region
-        self.model_type = (model_type or "").strip() or "chirp_3"
+        self.model_type = normalized_model
         self.options: client_options.ClientOptions | None
         if self.region == "global":
             self.options = None
@@ -332,7 +344,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
             )
         self.storage: ports.Storage = storage
         self.language = language
-        self.project_id = project_id
+        self.project_id = normalized_project
         self.audio_tmp = "/tmp"
         self.recognizer_name = self._get_recognizer(self.credentials, language)
 
@@ -396,7 +408,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
             recognizer_id=f"a{uuid.uuid4()}",
         )
         operation = sync_client.create_recognizer(request=create_request)
-        recognizer: speech.Recognizer = operation.result()  # type: ignore[no-untyped-call]
+        recognizer: speech.Recognizer = operation.result(timeout=60)  # type: ignore[no-untyped-call]
         return recognizer.name
 
     async def process(
@@ -434,13 +446,18 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
         )
         operation = await client.batch_recognize(request=request)
         response: cloud_speech.BatchRecognizeResponse = (
-            await operation.result()  # type: ignore[no-untyped-call]
+            await operation.result(timeout=300)  # type: ignore[no-untyped-call]
         )
         try:
             transcript_arr: list[str] = []
             last_time = datetime.timedelta(seconds=0)
             i = 1
             if file_result := response.results.get(path):
+                file_error = getattr(file_result, "error", None)
+                if file_error and getattr(file_error, "code", 0):
+                    raise RuntimeError(
+                        f"STT batch_recognize failed with code {file_error.code}."
+                    )
                 transcript_stt = file_result.transcript
                 for result in transcript_stt.results:
                     if result.alternatives and (alternative := result.alternatives[0]):
@@ -449,6 +466,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
                             last_time = word_obj.end_offset
                             if (
                                 depth < 2
+                                and i <= _MAX_STT_RERUNS
                                 and (last_time - start_time).total_seconds() >= 5.0
                             ):
                                 new_transcript = await self._rerun_audio(
@@ -478,6 +496,7 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
                 if (
                     transcript_stt.results
                     and depth < 2
+                    and i <= _MAX_STT_RERUNS
                     and (total_time - last_time).total_seconds() >= 5.0
                 ):
                     new_transcript = await self._rerun_audio(
@@ -531,14 +550,20 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
             temp_path, desired, start_time.total_seconds(), last_time.total_seconds()
         )
         desired_name = f"{desired.replace('.wav', '')}-{i}.wav"
-
-        new_uri = await self.storage.upload_by_file(f"cutted/{desired_name}", temp_path)
+        try:
+            new_uri = await self.storage.upload_by_file(
+                f"cutted/{desired_name}", temp_path
+            )
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(temp_path)
+        segment_duration = max(1, int((last_time - start_time).total_seconds()))
         process_result = await self.process(
             phrases_id=phrases,
             path=f"gs://{new_uri}",
             desired=desired,
             words=words,
-            duration=duration,
+            duration=segment_duration,
             depth=depth,
             sample_rate=sample_rate,
             channels=channels,

@@ -115,6 +115,16 @@ def test_agent_normalizes_whitespace_and_uppercase_and_rejects_invalid(
     with pytest.raises(ValueError):
         agent._build_agent_planner()
 
+    monkeypatch.setenv("THINKING_LEVEL", "MEDIUM")
+    monkeypatch.setenv("MODEL_VERSION", "../bad-model")
+    with pytest.raises(ValueError):
+        agent._build_agent_model()
+
+    monkeypatch.setenv("MODEL_VERSION", "gemini-4-hydrogen")
+    monkeypatch.setenv("GCP_PROJECT_ID", "../bad-proj")
+    with pytest.raises(ValueError):
+        agent._build_agent_model()
+
 
 def test_agent_local_credentials_path_and_missing_file_fallback(
     monkeypatch: pytest.MonkeyPatch,
@@ -129,12 +139,18 @@ def test_agent_local_credentials_path_and_missing_file_fallback(
     monkeypatch.setenv("ENABLE_GEMINI_4_UPGRADE", "true")
     monkeypatch.setenv("GCP_PROJECT_ID", "aira-local")
 
-    # Missing file falls back cleanly to ADC without FileNotFoundError
+    # Missing file or directory path falls back cleanly to ADC without crashing
     monkeypatch.setenv("GCP_CREDENTIALS_PATH", str(tmp_path / "does-not-exist.json"))
     model_missing = agent._build_agent_model()
     assert isinstance(model_missing, Gemini)
     assert model_missing.client_kwargs is not None
     assert "credentials" not in model_missing.client_kwargs
+
+    monkeypatch.setenv("GCP_CREDENTIALS_PATH", str(tmp_path))
+    model_dir = agent._build_agent_model()
+    assert isinstance(model_dir, Gemini)
+    assert model_dir.client_kwargs is not None
+    assert "credentials" not in model_dir.client_kwargs
 
     # Existing file loads service_account.Credentials with cloud-platform scope
     fake_sa_file = tmp_path / "sa.json"

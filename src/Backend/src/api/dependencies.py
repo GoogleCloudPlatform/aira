@@ -606,13 +606,13 @@ def _build_looker_dashboard(settings: Settings) -> google.LookerDashboard:
     )
 
 
-def _is_gemini_4_upgrade_enabled(settings: Settings) -> bool:
+def is_gemini_4_upgrade_enabled(settings: Settings) -> bool:
     raw = str(settings.get("enable_gemini_4_upgrade") or "").strip().lower()
     return raw in {"true", "1", "yes"}
 
 
 def _build_generative_ai(settings: Settings) -> ports.GenAI:
-    upgrade_enabled = _is_gemini_4_upgrade_enabled(settings)
+    upgrade_enabled = is_gemini_4_upgrade_enabled(settings)
     creds_path = (
         ""
         if settings.get("env", "local") == "prd"
@@ -965,7 +965,7 @@ def get_speech_to_text(
                 storage=storage,
             )
         case "v2chirp":
-            upgrade_enabled = _is_gemini_4_upgrade_enabled(settings)
+            upgrade_enabled = is_gemini_4_upgrade_enabled(settings)
             default_region = "us" if upgrade_enabled else "us-central1"
             default_model = "chirp_3" if upgrade_enabled else "chirp"
             return google.SpeechToTextV2Chirp(

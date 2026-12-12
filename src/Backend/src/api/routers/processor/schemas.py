@@ -204,9 +204,9 @@ class GenerateWord(pydantic.BaseModel):
     Defines the needed data to generate readable words
     """
 
-    qty_words: int
+    qty_words: int = pydantic.Field(..., ge=1, le=200)
     question_type: models.QuestionType
-    words: list[str] | None
+    words: list[str] | None = pydantic.Field(default=None, max_items=500)
 
 
 class GenerateMultipleChoice(pydantic.BaseModel):
@@ -214,10 +214,10 @@ class GenerateMultipleChoice(pydantic.BaseModel):
     Defines the needed data to generate multiple choice question
     """
 
-    qty_options: int
+    qty_options: int = pydantic.Field(..., ge=2, le=10)
     text_data: str | None
     user_input: str | None
-    block_questions: list[str] | None
+    block_questions: list[str] | None = pydantic.Field(default=None, max_items=100)
 
 
 class GenerateQuestion(pydantic.BaseModel):
@@ -228,7 +228,7 @@ class GenerateQuestion(pydantic.BaseModel):
     question_type: models.QuestionType
     user_input: str | None
     text_data: str | None
-    block_questions: list[str] | None
+    block_questions: list[str] | None = pydantic.Field(default=None, max_items=100)
     question_theme: models.QuestionTheme | None
 
 

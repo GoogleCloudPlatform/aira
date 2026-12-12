@@ -737,7 +737,8 @@ async def test_speech_to_text_v2_chirp_multi_segment_iterates_all_and_hoists_tai
     )
 
     class _FakeOp:
-        async def result(self) -> typing.Any:
+        async def result(self, timeout: float | None = None) -> typing.Any:
+            assert timeout == 300
             return fake_response
 
     class _FakeAsyncClient:
@@ -813,7 +814,8 @@ async def test_speech_to_text_v2_chirp_empty_results_returns_empty_without_rerun
     )
 
     class _FakeOp:
-        async def result(self) -> typing.Any:
+        async def result(self, timeout: float | None = None) -> typing.Any:
+            assert timeout == 300
             return fake_response
 
     class _FakeAsyncClient:
@@ -951,3 +953,311 @@ def test_stt_chirp_activates_chirp3_us_behind_flag_and_omits_options_on_global(
 def test_vertexai_sdk_removed_from_backend_environment() -> None:
     """Backend must not depend on deprecated google-cloud-aiplatform / vertexai."""
     assert importlib.util.find_spec("vertexai") is None
+
+
+def test_vertex_rest_errors_are_sanitized_and_do_not_leak_tokens_or_bodies() -> None:
+    """HTTP/transport/JSON errors must detach httpx request/response."""
+    secret_token = "ya29.super-secret-bearer-token"
+    upstream_secret = "internal-upstream-stack-trace-xyz"
+
+    class _SecretAuthProvider:
+        def auth_headers(self, method: str, url: str) -> dict[str, str]:
+            del method, url
+            return {"Authorization": f"Bearer {secret_token}"}
+
+        def close(self) -> None:
+            pass
+
+    def _error_handler(request: httpx.Request) -> httpx.Response:
+        if "timeout" in str(request.url):
+            raise httpx.ReadTimeout("timed out", request=request)
+        if "badjson" in str(request.url):
+            return httpx.Response(
+                200, request=request, text=f"<html>{upstream_secret}</html>"
+            )
+        return httpx.Response(403, request=request, text=upstream_secret)
+
+    client = httpx.Client(transport=httpx.MockTransport(_error_handler))
+    for model_name, expected_status in (
+        ("gemini-4-hydrogen", 403),
+        ("model-timeout", None),
+        ("model-badjson", None),
+    ):
+        adapter = generative_ai.GenerativeAI(
+            project_id="test-project",
+            model_version=model_name,
+            location="global",
+            enable_gemini_4_upgrade=True,
+            auth_provider=_SecretAuthProvider(),  # type: ignore[arg-type]
+            http_client=client,
+            chroma_client=SimpleNamespace(),
+        )
+        with pytest.raises(generative_ai._VertexAPIError) as exc_info:
+            adapter.generate_text("animais")
+        exc = exc_info.value
+        assert exc.status_code == expected_status
+        assert exc.__cause__ is None
+        assert exc.__suppress_context__ is True
+        assert secret_token not in str(exc)
+        assert upstream_secret not in str(exc)
+        assert not hasattr(exc, "request")
+        assert not hasattr(exc, "response")
+    client.close()
+
+    owned = generative_ai.GenerativeAI(
+        project_id="test-project",
+        model_version="gemini-4-hydrogen",
+        location="global",
+        enable_gemini_4_upgrade=True,
+        auth_provider=_StubAuthProvider(),  # type: ignore[arg-type]
+        chroma_client=SimpleNamespace(),
+    )
+    assert owned._http_client.follow_redirects is False
+    owned.close()
+
+
+def test_vertex_limits_blocked_finish_reasons_and_sanitized_words() -> None:
+    """Enforce output caps, blocked finishReason, embedding bounds, and word cleanup."""
+    with pytest.raises(ValueError):
+        generative_ai._build_vertex_endpoint_url(
+            "my-proj", "-bad", "gemini-4-hydrogen", "generateContent"
+        )
+    with pytest.raises(ValueError):
+        generative_ai._build_vertex_endpoint_url(
+            "my-proj", "global", "gemini-4-hydrogen", "deleteModel"
+        )
+    with pytest.raises(ValueError):
+        generative_ai._extract_candidate_text(
+            {
+                "candidates": [
+                    {
+                        "finishReason": "SAFETY",
+                        "content": {"parts": [{"text": "partial blocked text"}]},
+                    }
+                ]
+            }
+        )
+    with pytest.raises(ValueError):
+        generative_ai._extract_candidate_text(
+            {
+                "candidates": [
+                    {"finishReason": "STOP", "content": {"parts": [{"text": "   \n"}]}}
+                ]
+            }
+        )
+
+    captured_cfg: list[dict[str, typing.Any]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if ":predict" in str(request.url):
+            return httpx.Response(
+                200,
+                request=request,
+                json={"predictions": [{"embeddings": {"values": [float("nan")]}}]},
+            )
+        captured_cfg.append(body["generationConfig"])
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {
+                            "parts": [
+                                {"text": "<script>x</script> casa bloqueada bola"}
+                            ]
+                        },
+                    }
+                ]
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(_handler))
+    adapter = generative_ai.GenerativeAI(
+        project_id="test-project",
+        model_version="gemini-4-hydrogen",
+        location="global",
+        enable_gemini_4_upgrade=True,
+        auth_provider=_StubAuthProvider(),  # type: ignore[arg-type]
+        http_client=client,
+        chroma_client=SimpleNamespace(),
+    )
+    words = adapter.generate_words(
+        2, models.QuestionType.WORDS, block_words=["bloqueada"]
+    )
+    assert set(words) == {"casa", "bola"}
+    assert captured_cfg[0]["maxOutputTokens"] == 4096
+
+    with pytest.raises(ValueError):
+        adapter.generate_words(0, models.QuestionType.WORDS)
+    with pytest.raises(ValueError):
+        adapter.generate_words(201, models.QuestionType.WORDS)
+    with pytest.raises(ValueError):
+        adapter.generate_multiple_choice(1, "Texto", None)
+
+    for bad_dim in (0, -1, 3073, True):
+        with pytest.raises(ValueError):
+            generative_ai.VertexAIEmbeddingFunction(
+                project_id="test-project",
+                location="us-central1",
+                auth_provider=_StubAuthProvider(),  # type: ignore[arg-type]
+                http_client=client,
+                output_dimensionality=bad_dim,
+            )
+
+    embed_fn = generative_ai.VertexAIEmbeddingFunction(
+        project_id="test-project",
+        location="us-central1",
+        auth_provider=_StubAuthProvider(),  # type: ignore[arg-type]
+        http_client=client,
+    )
+    with pytest.raises(ValueError):
+        embed_fn(["chunk"] * 251)
+    with pytest.raises(ValueError):
+        embed_fn(["nan-check"])
+    client.close()
+
+
+@pytest.mark.asyncio
+async def test_processor_schemas_reject_unbounded_generation_limits() -> None:
+    """Processor schemas enforce ge/le bounds on qty_words and qty_options."""
+    app = _build_lightweight_processor_app(_CharacterizationGenAI())
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        bad_words = await client.post(
+            "/api/v1/processor/generate_words",
+            json={
+                "qty_words": 0,
+                "question_type": models.QuestionType.WORDS.value,
+                "words": [],
+            },
+        )
+        assert bad_words.status_code == 422
+
+        bad_mc = await client.post(
+            "/api/v1/processor/generate_multiple_choice",
+            json={
+                "qty_options": 99,
+                "text_data": "Texto",
+                "user_input": None,
+                "block_questions": [],
+            },
+        )
+        assert bad_mc.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_stt_chirp_raises_on_file_error_validates_inputs_and_cleans_tmp(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_storage: ports.Storage,
+    tmp_path: typing.Any,
+) -> None:
+    """STT Chirp fails closed on file_result.error, validates IDs, and unlinks tmp."""
+    fake_response = SimpleNamespace(
+        results={
+            "gs://bucket/bad.wav": SimpleNamespace(
+                error=SimpleNamespace(code=3, message="INVALID_ARGUMENT"),
+                transcript=SimpleNamespace(results=[]),
+            )
+        }
+    )
+
+    class _FakeOp:
+        async def result(self, timeout: float | None = None) -> typing.Any:
+            assert timeout == 300
+            return fake_response
+
+    class _FakeAsyncClient:
+        def __init__(self, **_kwargs: typing.Any) -> None:
+            pass
+
+        async def batch_recognize(self, *, request: typing.Any) -> _FakeOp:
+            del request
+            return _FakeOp()
+
+    class _FakeSyncClient:
+        def __init__(self, **_kwargs: typing.Any) -> None:
+            pass
+
+        def list_recognizers(self, *, request: typing.Any) -> list[typing.Any]:
+            del request
+            return [
+                SimpleNamespace(
+                    model="chirp_3",
+                    name="projects/test-project/locations/us/recognizers/c3",
+                )
+            ]
+
+    monkeypatch.setattr(speech, "SpeechAsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(speech, "SpeechClient", _FakeSyncClient)
+    monkeypatch.setattr(speech_to_text_v2.SpeechToTextV2Chirp, "_RECOGNIZER_CACHE", {})
+
+    with pytest.raises(ValueError):
+        google.SpeechToTextV2Chirp(
+            project_id="../bad", creds_path="", storage=mock_storage
+        )
+    with pytest.raises(ValueError):
+        google.SpeechToTextV2Chirp(
+            project_id="test-project",
+            creds_path="",
+            storage=mock_storage,
+            model_type="bad/model",
+        )
+
+    stt = google.SpeechToTextV2Chirp(
+        project_id="test-project", creds_path="", storage=mock_storage
+    )
+    with pytest.raises(RuntimeError, match="code 3"):
+        await stt.process(
+            phrases_id="",
+            path="gs://bucket/bad.wav",
+            desired="bad.wav",
+            words=[],
+            duration=10,
+        )
+
+    cut_file = tmp_path / "cutted.wav"
+    cut_file.write_bytes(b"wav")
+    seen_durations: list[int] = []
+
+    async def _fake_download(path: str, desired: str) -> str:
+        del path, desired
+        return str(cut_file)
+
+    async def _fake_cut(
+        audio_path: str, file_name: str, start_time: float, end_time: float
+    ) -> str:
+        del file_name, start_time, end_time
+        return audio_path
+
+    async def _fake_upload(dest: str, file_path: str) -> str:
+        del dest, file_path
+        return "bucket/cutted/out.wav"
+
+    async def _fake_process(*_args: typing.Any, **kwargs: typing.Any) -> str:
+        seen_durations.append(kwargs["duration"])
+        return "ok"
+
+    monkeypatch.setattr(mock_storage, "download", _fake_download)
+    monkeypatch.setattr(stt, "_cut_audio", _fake_cut)
+    monkeypatch.setattr(mock_storage, "upload_by_file", _fake_upload)
+    monkeypatch.setattr(stt, "process", _fake_process)
+
+    out = await stt._rerun_audio(
+        path="gs://bucket/orig.wav",
+        desired="orig.wav",
+        start_time=datetime.timedelta(seconds=2),
+        last_time=datetime.timedelta(seconds=9),
+        phrases="",
+        words=[],
+        duration=60,
+        i=1,
+        depth=1,
+    )
+    assert out == "ok"
+    assert not cut_file.exists()
+    assert seen_durations == [7]

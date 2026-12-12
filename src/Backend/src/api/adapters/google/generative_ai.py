@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 import random
 import re
 import textwrap
@@ -25,13 +26,20 @@ _CLOUD_PLATFORM_SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/cloud-platform",
 )
 _MULTI_REGIONAL_LOCATIONS: frozenset[str] = frozenset({"us", "eu"})
-_VALID_LOCATION_RE = re.compile(r"^[a-z0-9-]+$")
-_VALID_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_VALID_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]*$")
+_VALID_LOCATION_RE = re.compile(r"^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+_VALID_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_VALID_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$")
+_ALLOWED_VERTEX_ACTIONS: frozenset[str] = frozenset({"generateContent", "predict"})
+_BLOCKED_FINISH_REASONS: frozenset[str] = frozenset(
+    {"SAFETY", "PROHIBITED_CONTENT", "SPII", "BLOCKLIST", "RECITATION"}
+)
 _VALID_THINKING_LEVELS: frozenset[str] = frozenset({"LOW", "MEDIUM", "HIGH", "XHIGH"})
 _VERTEX_HTTP_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
 _RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 503})
 _MAX_EMBED_RETRIES = 2
+_MAX_EMBED_BATCH = 250
+_MAX_EMBED_TEXT_CHARS = 8000
+_MAX_OUTPUT_TOKENS_CEILING = 8192
 
 CURRENT_DIR = Path(__file__).resolve().parent
 THEMES_DICT = {
@@ -143,6 +151,8 @@ def _build_vertex_endpoint_url(
     model = model_name.strip()
     if not model or not _VALID_IDENTIFIER_RE.fullmatch(model):
         raise ValueError(f"Invalid Vertex AI model_name: {model_name!r}")
+    if action not in _ALLOWED_VERTEX_ACTIONS:
+        raise ValueError(f"Unsupported Vertex AI action: {action!r}")
     if loc == "global":
         host = "https://aiplatform.googleapis.com"
     elif loc in _MULTI_REGIONAL_LOCATIONS:
@@ -175,6 +185,10 @@ def _extract_candidate_text(payload: dict[str, typing.Any]) -> str:
             "Vertex AI candidate finished with non-STOP finishReason=%s.",
             finish_reason,
         )
+    if finish_reason in _BLOCKED_FINISH_REASONS:
+        raise ValueError(
+            f"Vertex AI candidate blocked (finishReason={finish_reason})."
+        )
     content = first.get("content") if isinstance(first.get("content"), dict) else None
     parts = content.get("parts") if isinstance(content, dict) else None
     chunks = (
@@ -189,12 +203,49 @@ def _extract_candidate_text(payload: dict[str, typing.Any]) -> str:
         else []
     )
     text = "".join(chunks)
-    if not text:
+    if not text.strip():
         raise ValueError(
             "Vertex AI candidate returned no text parts "
             f"(finishReason={finish_reason})."
         )
     return text
+
+
+class _VertexAPIError(RuntimeError):
+    """Sanitized Vertex AI transport/HTTP error without request headers or bodies."""
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _post_vertex_json(
+    http_client: httpx.Client,
+    auth_provider: "_VertexAuthProvider",
+    url: str,
+    payload: dict[str, typing.Any],
+    action: str,
+) -> dict[str, typing.Any]:
+    headers = auth_provider.auth_headers("POST", url)
+    try:
+        response = http_client.post(url, json=payload, headers=headers)
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise _VertexAPIError(
+            f"Vertex AI {action} returned HTTP {exc.response.status_code}.",
+            status_code=exc.response.status_code,
+        ) from None
+    except httpx.RequestError as exc:
+        raise _VertexAPIError(
+            f"Vertex AI {action} transport error: {type(exc).__name__}."
+        ) from None
+    try:
+        data = response.json()
+    except ValueError:
+        raise _VertexAPIError(f"Vertex AI {action} returned invalid JSON.") from None
+    if not isinstance(data, dict):
+        raise _VertexAPIError(f"Vertex AI {action} response must be a JSON object.")
+    return data
 
 
 class _VertexAuthProvider:
@@ -249,6 +300,14 @@ class VertexAIEmbeddingFunction(chromadb.EmbeddingFunction[Embeddable]):
         output_dimensionality: int = 768,
     ) -> None:
         self.model_name = model_name
+        if (
+            isinstance(output_dimensionality, bool)
+            or not isinstance(output_dimensionality, int)
+            or not 1 <= output_dimensionality <= 3072
+        ):
+            raise ValueError(
+                f"Invalid output_dimensionality: {output_dimensionality!r}"
+            )
         self._url = _build_vertex_endpoint_url(
             project_id, location, model_name, "predict"
         )
@@ -258,45 +317,55 @@ class VertexAIEmbeddingFunction(chromadb.EmbeddingFunction[Embeddable]):
 
     def _embed_single(self, text: str) -> list[float]:
         payload: dict[str, typing.Any] = {
-            "instances": [{"content": text}],
+            "instances": [{"content": text[:_MAX_EMBED_TEXT_CHARS]}],
             "parameters": {
                 "autoTruncate": True,
                 "outputDimensionality": self._output_dimensionality,
             },
         }
         for attempt in range(_MAX_EMBED_RETRIES + 1):
-            headers = self._auth_provider.auth_headers("POST", self._url)
             try:
-                response = self._http_client.post(
-                    self._url, json=payload, headers=headers
+                data = _post_vertex_json(
+                    self._http_client,
+                    self._auth_provider,
+                    self._url,
+                    payload,
+                    "predict",
                 )
-                response.raise_for_status()
-            except httpx.HTTPStatusError as exc:
+            except _VertexAPIError as exc:
                 if (
-                    exc.response.status_code in _RETRYABLE_STATUS_CODES
+                    exc.status_code in _RETRYABLE_STATUS_CODES
                     and attempt < _MAX_EMBED_RETRIES
                 ):
                     time.sleep(2**attempt)
                     continue
                 raise
-            data = response.json()
-            if not isinstance(data, dict):
-                raise ValueError("Vertex AI embedding response must be a JSON object.")
             predictions = data.get("predictions")
             if not isinstance(predictions, list) or not predictions:
                 raise ValueError("Vertex AI embedding response contained no predictions.")
             first = predictions[0]
             embeddings = first.get("embeddings") if isinstance(first, dict) else None
             values = embeddings.get("values") if isinstance(embeddings, dict) else None
-            if not isinstance(values, list):
+            if not isinstance(values, list) or not values:
                 raise ValueError("Vertex AI embedding prediction missing values.")
-            return [float(v) for v in values]
+            vector: list[float] = []
+            for v in values:
+                if isinstance(v, bool) or not isinstance(v, int | float):
+                    raise ValueError("Vertex AI embedding contains non-numeric value.")
+                fv = float(v)
+                if not math.isfinite(fv):
+                    raise ValueError("Vertex AI embedding contains non-finite value.")
+                vector.append(fv)
+            return vector
         raise RuntimeError("Exceeded Vertex AI embedding retries.")
 
     def __call__(self, input: Embeddable) -> chromadb.Embeddings:
-        vectors: list[list[float]] = []
-        for item in input:
-            vectors.append(self._embed_single(str(item)))
+        items = list(input)
+        if len(items) > _MAX_EMBED_BATCH:
+            raise ValueError(
+                f"Embedding batch size {len(items)} exceeds limit {_MAX_EMBED_BATCH}."
+            )
+        vectors = [self._embed_single(str(item)) for item in items]
         return typing.cast(chromadb.Embeddings, vectors)
 
 
@@ -354,7 +423,7 @@ class GenerativeAI(ports.GenAI):
         self._http_client = (
             http_client
             if http_client is not None
-            else httpx.Client(timeout=_VERTEX_HTTP_TIMEOUT)
+            else httpx.Client(timeout=_VERTEX_HTTP_TIMEOUT, follow_redirects=False)
         )
         self.chroma_client = (
             chroma_client
@@ -397,8 +466,14 @@ class GenerativeAI(ports.GenAI):
             }
         elif temperature is not None:
             generation_config["temperature"] = temperature
-        if max_output_tokens is not None:
-            generation_config["maxOutputTokens"] = max_output_tokens
+        effective_max_tokens = (
+            max_output_tokens
+            if max_output_tokens is not None
+            else (4096 if self.enable_gemini_4_upgrade else 2048)
+        )
+        generation_config["maxOutputTokens"] = max(
+            1, min(int(effective_max_tokens), _MAX_OUTPUT_TOKENS_CEILING)
+        )
         if response_mime_type is not None:
             generation_config["responseMimeType"] = response_mime_type
         if response_schema is not None:
@@ -406,16 +481,13 @@ class GenerativeAI(ports.GenAI):
         if generation_config:
             payload["generationConfig"] = generation_config
 
-        headers = self._auth_provider.auth_headers("POST", self._generate_url)
-        response = self._http_client.post(
+        data = _post_vertex_json(
+            self._http_client,
+            self._auth_provider,
             self._generate_url,
-            json=payload,
-            headers=headers,
+            payload,
+            "generateContent",
         )
-        response.raise_for_status()
-        data = response.json()
-        if not isinstance(data, dict):
-            raise ValueError("Vertex AI response must be a JSON object.")
         return _extract_candidate_text(data)
 
     def generate_words(
@@ -428,6 +500,8 @@ class GenerativeAI(ports.GenAI):
         Method generates x amount of words.
         """
         target_qty = int(qty_words)
+        if not 1 <= target_qty <= 200:
+            raise ValueError("qty_words must be between 1 and 200.")
         qty = target_qty + 100
         # ruff: noqa: E501
         match question_type:
@@ -487,8 +561,8 @@ class GenerativeAI(ports.GenAI):
                 system_instruction=system_instruction,
                 user_parts=_build_user_parts(qty),
             )
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code not in _RETRYABLE_STATUS_CODES:
+        except _VertexAPIError as exc:
+            if exc.status_code not in _RETRYABLE_STATUS_CODES:
                 raise
             time.sleep(2)
             response_text = self._generate_content(
@@ -500,7 +574,17 @@ class GenerativeAI(ports.GenAI):
                 response_text,
                 max_length=prompt_safety.MAX_GENERATED_TEXT_LENGTH,
             )
-        words_list = list(set(response_text.split()))
+        blocked_set = {w.strip().lower() for w in (block_words or []) if w.strip()}
+
+        def _clean_words(raw: str) -> list[str]:
+            tokens: list[str] = []
+            for tok in raw.split():
+                safe = prompt_safety.sanitize_feedback_text(tok, max_length=64)
+                if safe and safe.lower() not in blocked_set:
+                    tokens.append(safe)
+            return tokens
+
+        words_list = list(set(_clean_words(response_text)))
 
         retry_count = 0
         while len(words_list) < target_qty and retry_count < 3:
@@ -513,10 +597,8 @@ class GenerativeAI(ports.GenAI):
                     system_instruction=system_instruction,
                     user_parts=_build_user_parts(additional_qty),
                 )
-                words_list = list(set(words_list + additional_text.split()))
+                words_list = list(set(words_list + _clean_words(additional_text)))
                 retry_count += 1
-            except httpx.HTTPStatusError:
-                break
             except Exception:
                 break
 
@@ -533,6 +615,8 @@ class GenerativeAI(ports.GenAI):
         """
         Method generates a multiple choice question using separated system/user channels.
         """
+        if not 2 <= qty <= 10:
+            raise ValueError("qty must be between 2 and 10.")
         task_rules = [
             "Gere uma questão de múltipla escolha em formato JSON para jovens em processo de alfabetização.",
             "Responda em português brasileiro, sem formatações HTML ou markdown.",
@@ -599,28 +683,33 @@ class GenerativeAI(ports.GenAI):
         if not isinstance(raw_question, str) or not isinstance(raw_answers, list):
             raise ValueError("Model returned malformed multiple choice payload.")
 
-        sanitized_answers: list[dict[str, typing.Any]] = []
-        for item in raw_answers:
-            if not isinstance(item, dict):
-                continue
-            answer_text = item.get("answer")
-            is_correct = item.get("is_correct")
-            if isinstance(answer_text, str) and isinstance(is_correct, bool):
-                sanitized_answers.append(
-                    {
-                        "answer": prompt_safety.sanitize_feedback_text(
-                            answer_text,
-                            max_length=500,
-                        ),
-                        "is_correct": is_correct,
-                    }
-                )
+        sanitized_answers: list[dict[str, typing.Any]] = [
+            {
+                "answer": prompt_safety.sanitize_feedback_text(
+                    item["answer"],
+                    max_length=500,
+                ),
+                "is_correct": item["is_correct"],
+            }
+            for item in raw_answers
+            if isinstance(item, dict)
+            and isinstance(item.get("answer"), str)
+            and isinstance(item.get("is_correct"), bool)
+        ][:qty]
+
+        sanitized_question = prompt_safety.sanitize_feedback_text(
+            raw_question,
+            max_length=1000,
+        )
+        if (
+            not sanitized_question
+            or len(sanitized_answers) < 2
+            or not any(a["is_correct"] for a in sanitized_answers)
+        ):
+            raise ValueError("Model returned invalid multiple choice payload.")
 
         return {
-            "question": prompt_safety.sanitize_feedback_text(
-                raw_question,
-                max_length=1000,
-            ),
+            "question": sanitized_question,
             "answers": sanitized_answers,
         }
 
@@ -866,6 +955,17 @@ class GenerativeAI(ports.GenAI):
                     response_mime_type="application/json",
                     response_schema=_EVALUATE_RESPONSE_SCHEMA,
                 )
+            except _VertexAPIError as exc:
+                logger.warning(
+                    "Vertex AI call failed during evaluate_test (status=%s).",
+                    exc.status_code,
+                )
+                if (
+                    exc.status_code is not None
+                    and exc.status_code not in _RETRYABLE_STATUS_CODES
+                ):
+                    break
+                continue
             except Exception:
                 logger.warning("Model call failed during evaluate_test.")
                 continue
@@ -1179,6 +1279,14 @@ class GenerativeAI(ports.GenAI):
         chunks = chunk_text(text)
         if not chunks:
             return
+        if len(chunks) > _MAX_EMBED_BATCH:
+            logger.warning(
+                "Truncating document %s from %d to %d chunks for embedding.",
+                doc_id,
+                len(chunks),
+                _MAX_EMBED_BATCH,
+            )
+            chunks = chunks[:_MAX_EMBED_BATCH]
 
         documents = chunks
         ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
@@ -1188,7 +1296,6 @@ class GenerativeAI(ports.GenAI):
             for i in range(len(chunks))
         ]
 
-        import asyncio
         await asyncio.to_thread(
             collection.add,
             documents=documents,
@@ -1202,7 +1309,6 @@ class GenerativeAI(ports.GenAI):
                 name="pedagogical_kb",
                 embedding_function=self.embedding_function
             )
-            import asyncio
             await asyncio.to_thread(
                 collection.delete,
                 where={"doc_id": doc_id}
@@ -1223,11 +1329,11 @@ class GenerativeAI(ports.GenAI):
         except Exception:
             return []
 
-        import asyncio
+        safe_limit = max(1, min(int(limit), 20))
         results = await asyncio.to_thread(
             collection.query,
             query_texts=[query_text],
-            n_results=limit
+            n_results=safe_limit
         )
 
         output = []

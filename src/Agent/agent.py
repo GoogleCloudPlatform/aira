@@ -81,7 +81,9 @@ When analyzing query results:
 _CLOUD_PLATFORM_SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/cloud-platform",
 )
-_VALID_LOCATION_RE = re.compile(r"^[a-z0-9-]+$")
+_VALID_LOCATION_RE = re.compile(r"^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+_VALID_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$")
+_VALID_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _VALID_AGENT_THINKING_LEVELS: dict[str, types.ThinkingLevel] = {
     "LOW": types.ThinkingLevel.LOW,
     "MEDIUM": types.ThinkingLevel.MEDIUM,
@@ -100,20 +102,19 @@ def _resolve_local_credentials_path() -> str | None:
         or os.getenv("_GCP_STORAGE_CREDENTIALS")
         or ""
     ).strip()
-    if not raw:
+    if not raw or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
         return None
     if os.path.isabs(raw):
-        return raw if os.path.exists(raw) else None
+        return raw if os.path.isfile(raw) else None
     agent_dir = os.path.dirname(os.path.abspath(__file__))
     candidates = (
         raw,
         os.path.join(agent_dir, raw),
         os.path.join(agent_dir, "../Backend", raw),
         os.path.join(agent_dir, "../../src/Backend", raw),
-        os.path.abspath(raw),
     )
     for candidate in candidates:
-        if os.path.exists(candidate):
+        if os.path.isfile(candidate):
             return candidate
     return None
 
@@ -123,6 +124,8 @@ def _build_agent_model() -> Gemini | str:
         return (os.getenv("MODEL_VERSION") or "").strip() or "gemini-3.5-flash"
 
     model_name = (os.getenv("MODEL_VERSION") or "").strip() or "gemini-4-hydrogen"
+    if not _VALID_MODEL_RE.fullmatch(model_name):
+        raise ValueError(f"Invalid MODEL_VERSION: {model_name!r}")
     use_vertex_raw = (os.getenv("GOOGLE_GENAI_USE_VERTEXAI") or "").strip().lower()
     if use_vertex_raw in {"false", "0"}:
         return model_name
@@ -134,6 +137,8 @@ def _build_agent_model() -> Gemini | str:
         or ""
     ).strip()
     if project_id:
+        if not _VALID_PROJECT_RE.fullmatch(project_id):
+            raise ValueError(f"Invalid GCP project_id: {project_id!r}")
         vertex_location = (
             (os.getenv("VERTEX_LOCATION") or "").strip() or "global"
         ).lower()
