@@ -366,7 +366,9 @@ async def process(  # noqa: PLR0915
         models.QuestionType.WORDS,
         models.QuestionType.COMPLEX_WORDS,
     }:
-        model_type = "chirp"
+        upgrade_enabled = dependencies.is_gemini_4_upgrade_enabled(settings)
+        default_chirp = "chirp_3" if upgrade_enabled else "chirp"
+        model_type = settings.get("stt_chirp_model") or default_chirp
         version = "v2chirp"
     speech = dependencies.get_speech_to_text(version, settings, storage)
     tts_words = await speech.process(
@@ -694,7 +696,9 @@ async def generate_multiple_choice(
 async def generate_text(
     gen_ai: ports.GenAI = fastapi_injector.Injected(ports.GenAI),
     subject: str = fastapi.Query(
-        default="infantil", description="The subject for text generation"
+        default="infantil",
+        max_length=500,
+        description="The subject for text generation",
     ),
 ) -> schemas.GeneratedWords:
     return fastapi.Response(status_code=200, content=gen_ai.generate_text(subject))

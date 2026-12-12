@@ -53,7 +53,7 @@ steps:
         "${_MAX_INSTANCES}",
         "--remove-secrets=LOOKERSDK_BASE_URL,LOOKERSDK_CLIENT_ID,LOOKERSDK_CLIENT_SECRET",
         "--update-secrets=_BUCKET_PATH=bucket_name:latest,_DATABASE_URI=sql_connection_url:latest,_PUBSUB_TOPIC=processor_queue:latest,_BQ_DATASET=dataset_name:latest,_BQ_TABLE_NAME=table_name:latest,_PUBSUB_CONVERT_TOPIC=conversion_queue:latest,_ORIGIN=front_url:latest,_LOOKER_SECRET=looker_secret:latest,/secrets/api/gcs_sa_key=gcs_sa_key:latest,_SENDGRID_KEY=sendgrid_api_key:latest",
-        "--set-env-vars=^|^_GCP_STORAGE_CREDENTIALS=/secrets/api/gcs_sa_key|_MODEL_VERSION=${_MODEL_VERSION}|_PROJECT_ID=$PROJECT_ID|_ENV=prd|_DB_POOL_SIZE=${_DB_POOL_SIZE}|_DB_MAX_OVERFLOW=${_DB_MAX_OVERFLOW}|_DB_POOL_TIMEOUT=${_DB_POOL_TIMEOUT}|_LOOKER_HOST=${_LOOKER_HOST}|_LOOKER_ALLOWED_DASHBOARD_IDS=${_LOOKER_ALLOWED_DASHBOARD_IDS}|_FRONT_BASE_URL=${_FRONTEND_URL}|_FORGOT_PW_TEMPLATE=${_FORGOT_PW_TEMPLATE}|_SENDER_EMAIL=${_SENDER_EMAIL}|_KB_BUCKET_PATH=$PROJECT_ID-aira-kb-files|_KB_PROCESSING_TOPIC=kb_processing_topic|_VERTEX_DATASTORE_ID=${_VERTEX_DATASTORE_ID}|_PUBSUB_SERVICE_ACCOUNT_EMAIL=sa-$PROJECT_NUMBER-pubsub-push@$PROJECT_ID.iam.gserviceaccount.com|_PUBSUB_AUDIENCE=${_BACKEND_URL}",
+        "--set-env-vars=^|^_GCP_STORAGE_CREDENTIALS=/secrets/api/gcs_sa_key|_ENABLE_GEMINI_4_UPGRADE=${_ENABLE_GEMINI_4_UPGRADE}|_MODEL_VERSION=${_MODEL_VERSION}|_GCP_LOCATION=${_GCP_LOCATION}|_THINKING_LEVEL=${_THINKING_LEVEL}|_EMBEDDING_MODEL=${_EMBEDDING_MODEL}|_EMBEDDING_LOCATION=${_EMBEDDING_LOCATION}|_STT_CHIRP_MODEL=${_STT_CHIRP_MODEL}|_STT_CHIRP_LOCATION=${_STT_CHIRP_LOCATION}|_PROJECT_ID=$PROJECT_ID|_ENV=prd|_DB_POOL_SIZE=${_DB_POOL_SIZE}|_DB_MAX_OVERFLOW=${_DB_MAX_OVERFLOW}|_DB_POOL_TIMEOUT=${_DB_POOL_TIMEOUT}|_LOOKER_HOST=${_LOOKER_HOST}|_LOOKER_ALLOWED_DASHBOARD_IDS=${_LOOKER_ALLOWED_DASHBOARD_IDS}|_FRONT_BASE_URL=${_FRONTEND_URL}|_FORGOT_PW_TEMPLATE=${_FORGOT_PW_TEMPLATE}|_SENDER_EMAIL=${_SENDER_EMAIL}|_KB_BUCKET_PATH=$PROJECT_ID-aira-kb-files|_KB_PROCESSING_TOPIC=kb_processing_topic|_VERTEX_DATASTORE_ID=${_VERTEX_DATASTORE_ID}|_PUBSUB_SERVICE_ACCOUNT_EMAIL=sa-$PROJECT_NUMBER-pubsub-push@$PROJECT_ID.iam.gserviceaccount.com|_PUBSUB_AUDIENCE=${_BACKEND_URL}",
         # TODO(security): Browser clients currently call the backend directly.
         # Consider fronting the API with Cloud Load Balancing + --ingress=internal-and-cloud-load-balancing
         # (or splitting internal Pub/Sub workers onto a separate --no-allow-unauthenticated Cloud Run service).
@@ -64,7 +64,14 @@ steps:
 substitutions:
   _BACKEND_URL: "https://backend-1035050987841.us-central1.run.app"
   _FRONTEND_URL: "https://frontend-1035050987841.us-central1.run.app"
-  _MODEL_VERSION: "gemini-2.5-flash"
+  _ENABLE_GEMINI_4_UPGRADE: "true"
+  _MODEL_VERSION: "gemini-4-hydrogen"
+  _GCP_LOCATION: "global"
+  _THINKING_LEVEL: "LOW"
+  _EMBEDDING_MODEL: "gemini-embedding-001"
+  _EMBEDDING_LOCATION: "us-central1"
+  _STT_CHIRP_MODEL: "chirp_3"
+  _STT_CHIRP_LOCATION: "us"
   _LOOKER_HOST: "update_value.cloud.looker.com"
   _LOOKER_ALLOWED_DASHBOARD_IDS: "1,2"
   _FORGOT_PW_TEMPLATE: "update-here"

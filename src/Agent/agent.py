@@ -1,9 +1,14 @@
 import os
+import re
+from typing import Any
 
 from dotenv import load_dotenv
 from google.adk.agents import LlmAgent
+from google.adk.models.google_llm import Gemini
+from google.adk.planners import BuiltInPlanner
 from google.adk.tools import FunctionTool
 from google.genai import types
+from google.oauth2 import service_account
 
 # Load env vars
 load_dotenv()
@@ -73,6 +78,114 @@ When analyzing query results:
 - If a tool fails, returns no results, or encounters a database issue, present a friendly, polite, non-technical message in the current language explaining that the system had trouble retrieving the requested information and they should try again later. Do not explain the underlying technical reasons or make excuses about database connections or directories.
 """
 
+_CLOUD_PLATFORM_SCOPES: tuple[str, ...] = (
+    "https://www.googleapis.com/auth/cloud-platform",
+)
+_VALID_LOCATION_RE = re.compile(r"^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+_VALID_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$")
+_VALID_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_VALID_AGENT_THINKING_LEVELS: dict[str, types.ThinkingLevel] = {
+    "LOW": types.ThinkingLevel.LOW,
+    "MEDIUM": types.ThinkingLevel.MEDIUM,
+    "HIGH": types.ThinkingLevel.HIGH,
+}
+
+
+def _is_gemini_4_upgrade_enabled() -> bool:
+    raw = (os.getenv("ENABLE_GEMINI_4_UPGRADE") or "").strip().lower()
+    return raw in {"true", "1", "yes"}
+
+
+def _resolve_local_credentials_path() -> str | None:
+    raw = (
+        os.getenv("GCP_CREDENTIALS_PATH")
+        or os.getenv("_GCP_STORAGE_CREDENTIALS")
+        or ""
+    ).strip()
+    if not raw or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        return None
+    if os.path.isabs(raw):
+        return raw if os.path.isfile(raw) else None
+    agent_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = (
+        raw,
+        os.path.join(agent_dir, raw),
+        os.path.join(agent_dir, "../Backend", raw),
+        os.path.join(agent_dir, "../../src/Backend", raw),
+    )
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _build_agent_model() -> Gemini | str:
+    if not _is_gemini_4_upgrade_enabled():
+        return (os.getenv("MODEL_VERSION") or "").strip() or "gemini-3.5-flash"
+
+    model_name = (os.getenv("MODEL_VERSION") or "").strip() or "gemini-4-hydrogen"
+    if not _VALID_MODEL_RE.fullmatch(model_name):
+        raise ValueError(f"Invalid MODEL_VERSION: {model_name!r}")
+    use_vertex_raw = (os.getenv("GOOGLE_GENAI_USE_VERTEXAI") or "").strip().lower()
+    if use_vertex_raw in {"false", "0"}:
+        return model_name
+
+    project_id = (
+        os.getenv("GCP_PROJECT_ID")
+        or os.getenv("GOOGLE_CLOUD_PROJECT")
+        or os.getenv("_PROJECT_ID")
+        or ""
+    ).strip()
+    if project_id:
+        if not _VALID_PROJECT_RE.fullmatch(project_id):
+            raise ValueError(f"Invalid GCP project_id: {project_id!r}")
+        vertex_location = (
+            (os.getenv("VERTEX_LOCATION") or "").strip() or "global"
+        ).lower()
+        if not _VALID_LOCATION_RE.fullmatch(vertex_location):
+            raise ValueError(f"Invalid VERTEX_LOCATION: {vertex_location!r}")
+        client_kwargs: dict[str, Any] = {
+            "vertexai": True,
+            "project": project_id,
+            "location": vertex_location,
+        }
+        creds_path = _resolve_local_credentials_path()
+        if creds_path:
+            client_kwargs["credentials"] = (
+                service_account.Credentials.from_service_account_file(
+                    creds_path,
+                    scopes=list(_CLOUD_PLATFORM_SCOPES),
+                )
+            )
+        return Gemini(model=model_name, client_kwargs=client_kwargs)
+    return model_name
+
+
+def _build_agent_planner() -> BuiltInPlanner | None:
+    if not _is_gemini_4_upgrade_enabled():
+        return None
+    raw_level = ((os.getenv("THINKING_LEVEL") or "").strip() or "MEDIUM").upper()
+    if raw_level not in _VALID_AGENT_THINKING_LEVELS:
+        raise ValueError(
+            f"Unsupported THINKING_LEVEL {raw_level!r}; expected one of "
+            f"{sorted(_VALID_AGENT_THINKING_LEVELS)}"
+        )
+    return BuiltInPlanner(
+        thinking_config=types.ThinkingConfig(
+            thinking_level=_VALID_AGENT_THINKING_LEVELS[raw_level]
+        )
+    )
+
+
+def _build_generate_content_config() -> types.GenerateContentConfig:
+    if _is_gemini_4_upgrade_enabled():
+        return types.GenerateContentConfig(max_output_tokens=8192)
+    return types.GenerateContentConfig(
+        max_output_tokens=8192,
+        temperature=0.1,
+    )
+
+
 # Compile tools using FunctionTool wrapper
 tools = [
     FunctionTool(query_reading_proficiency),
@@ -84,10 +197,8 @@ root_agent = LlmAgent(
     name=os.getenv("AGENT_IDENTIFIER", "reading_proficiency_agent"),
     description="Educational agent for analyzing reading proficiency results in schools and regions.",
     instruction=INSTRUCTIONS.strip(),
-    model=os.getenv("MODEL_VERSION", "gemini-3.5-flash"),
+    model=_build_agent_model(),
+    planner=_build_agent_planner(),
     tools=tools,
-    generate_content_config=types.GenerateContentConfig(
-        max_output_tokens=8192,
-        temperature=0.1,
-    ),
+    generate_content_config=_build_generate_content_config(),
 )

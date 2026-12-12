@@ -1,23 +1,45 @@
+import asyncio
 import json
 import logging
+import math
 import random
+import re
 import textwrap
+import threading
+import time
 import typing
 from pathlib import Path
 
 import chromadb
-import vertexai
-from vertexai.generative_models import (
-    Content,
-    GenerationConfig,
-    GenerativeModel,
-    Part,
-)
+import google.auth
+import httpx
+from chromadb.api.types import Embeddable
+from google.auth.transport import requests as google_requests
+from google.oauth2 import service_account
 
 from api import errors, models, ports
 from api.helpers import prompt_safety
 
 logger = logging.getLogger(__name__)
+
+_CLOUD_PLATFORM_SCOPES: tuple[str, ...] = (
+    "https://www.googleapis.com/auth/cloud-platform",
+)
+_MULTI_REGIONAL_LOCATIONS: frozenset[str] = frozenset({"us", "eu"})
+_VALID_LOCATION_RE = re.compile(r"^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+_VALID_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_VALID_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$")
+_ALLOWED_VERTEX_ACTIONS: frozenset[str] = frozenset({"generateContent", "predict"})
+_BLOCKED_FINISH_REASONS: frozenset[str] = frozenset(
+    {"SAFETY", "PROHIBITED_CONTENT", "SPII", "BLOCKLIST", "RECITATION"}
+)
+_VALID_THINKING_LEVELS: frozenset[str] = frozenset({"LOW", "MEDIUM", "HIGH", "XHIGH"})
+_VERTEX_HTTP_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
+_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 503})
+_MAX_EMBED_RETRIES = 2
+_MAX_EMBED_BATCH = 250
+_MAX_EMBED_TEXT_CHARS = 8000
+_MAX_OUTPUT_TOKENS_CEILING = 8192
 
 CURRENT_DIR = Path(__file__).resolve().parent
 THEMES_DICT = {
@@ -114,23 +136,237 @@ def _coerce_question_theme(
         raise errors.NotFound(str(question_theme)) from exc
 
 
-class VertexAIEmbeddingFunction(chromadb.EmbeddingFunction[chromadb.Documents]):
-    def __init__(self, model_name: str = "text-embedding-004"):
+def _build_vertex_endpoint_url(
+    project_id: str,
+    location: str,
+    model_name: str,
+    action: str,
+) -> str:
+    proj = project_id.strip()
+    if not proj or not _VALID_PROJECT_RE.fullmatch(proj):
+        raise ValueError(f"Invalid Vertex AI project_id: {project_id!r}")
+    loc = location.strip().lower()
+    if not loc or not _VALID_LOCATION_RE.fullmatch(loc):
+        raise ValueError(f"Invalid Vertex AI location: {location!r}")
+    model = model_name.strip()
+    if not model or not _VALID_IDENTIFIER_RE.fullmatch(model):
+        raise ValueError(f"Invalid Vertex AI model_name: {model_name!r}")
+    if action not in _ALLOWED_VERTEX_ACTIONS:
+        raise ValueError(f"Unsupported Vertex AI action: {action!r}")
+    if loc == "global":
+        host = "https://aiplatform.googleapis.com"
+    elif loc in _MULTI_REGIONAL_LOCATIONS:
+        host = f"https://aiplatform.{loc}.rep.googleapis.com"
+    else:
+        host = f"https://{loc}-aiplatform.googleapis.com"
+    return (
+        f"{host}/v1/projects/{proj}/locations/{loc}"
+        f"/publishers/google/models/{model}:{action}"
+    )
+
+
+def _extract_candidate_text(payload: dict[str, typing.Any]) -> str:
+    candidates = payload.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        block_reason = (
+            payload.get("promptFeedback", {}).get("blockReason")
+            if isinstance(payload.get("promptFeedback"), dict)
+            else None
+        )
+        logger.warning(
+            "Vertex AI response contained no candidates (blockReason=%s).",
+            block_reason,
+        )
+        raise ValueError("Vertex AI response contained no candidates.")
+    first = candidates[0] if isinstance(candidates[0], dict) else {}
+    finish_reason = first.get("finishReason")
+    if finish_reason and finish_reason != "STOP":
+        logger.warning(
+            "Vertex AI candidate finished with non-STOP finishReason=%s.",
+            finish_reason,
+        )
+    if finish_reason in _BLOCKED_FINISH_REASONS:
+        raise ValueError(
+            f"Vertex AI candidate blocked (finishReason={finish_reason})."
+        )
+    content = first.get("content") if isinstance(first.get("content"), dict) else None
+    parts = content.get("parts") if isinstance(content, dict) else None
+    chunks = (
+        [
+            part["text"]
+            for part in parts
+            if isinstance(part, dict)
+            and part.get("thought") is not True
+            and isinstance(part.get("text"), str)
+        ]
+        if isinstance(parts, list)
+        else []
+    )
+    text = "".join(chunks)
+    if not text.strip():
+        raise ValueError(
+            "Vertex AI candidate returned no text parts "
+            f"(finishReason={finish_reason})."
+        )
+    return text
+
+
+class _VertexAPIError(RuntimeError):
+    """Sanitized Vertex AI transport/HTTP error without request headers or bodies."""
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _post_vertex_json(
+    http_client: httpx.Client,
+    auth_provider: "_VertexAuthProvider",
+    url: str,
+    payload: dict[str, typing.Any],
+    action: str,
+) -> dict[str, typing.Any]:
+    headers = auth_provider.auth_headers("POST", url)
+    try:
+        response = http_client.post(url, json=payload, headers=headers)
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise _VertexAPIError(
+            f"Vertex AI {action} returned HTTP {exc.response.status_code}.",
+            status_code=exc.response.status_code,
+        ) from None
+    except httpx.RequestError as exc:
+        raise _VertexAPIError(
+            f"Vertex AI {action} transport error: {type(exc).__name__}."
+        ) from None
+    try:
+        data = response.json()
+    except ValueError:
+        raise _VertexAPIError(f"Vertex AI {action} returned invalid JSON.") from None
+    if not isinstance(data, dict):
+        raise _VertexAPIError(f"Vertex AI {action} response must be a JSON object.")
+    return data
+
+
+class _VertexAuthProvider:
+    def __init__(self, creds_path: str | None = None) -> None:
+        self._creds_path = (creds_path or "").strip()
+        self._lock = threading.Lock()
+        self._credentials: typing.Any = None
+        self._auth_request: typing.Any = None
+
+    def _ensure_credentials(self) -> typing.Any:
+        if self._credentials is None:
+            if self._creds_path:
+                creds: typing.Any = (
+                    service_account.Credentials.from_service_account_file(  # type: ignore[no-untyped-call]
+                        self._creds_path,
+                        scopes=list(_CLOUD_PLATFORM_SCOPES),
+                    )
+                )
+            else:
+                creds, _ = google.auth.default(  # type: ignore[no-untyped-call]
+                    scopes=list(_CLOUD_PLATFORM_SCOPES)
+                )
+            self._auth_request = google_requests.Request()  # type: ignore[no-untyped-call]
+            self._credentials = creds
+        return self._credentials
+
+    def auth_headers(self, method: str, url: str) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        with self._lock:
+            creds = self._ensure_credentials()
+            creds.before_request(self._auth_request, method, url, headers)
+        return headers
+
+    def close(self) -> None:
+        with self._lock:
+            if self._auth_request is not None:
+                session = getattr(self._auth_request, "session", None)
+                if session is not None:
+                    session.close()
+                self._auth_request = None
+
+
+class VertexAIEmbeddingFunction(chromadb.EmbeddingFunction[Embeddable]):
+    def __init__(
+        self,
+        *,
+        project_id: str,
+        location: str,
+        model_name: str = "gemini-embedding-001",
+        auth_provider: _VertexAuthProvider,
+        http_client: httpx.Client,
+        output_dimensionality: int = 768,
+    ) -> None:
         self.model_name = model_name
+        if (
+            isinstance(output_dimensionality, bool)
+            or not isinstance(output_dimensionality, int)
+            or not 1 <= output_dimensionality <= 3072
+        ):
+            raise ValueError(
+                f"Invalid output_dimensionality: {output_dimensionality!r}"
+            )
+        self._url = _build_vertex_endpoint_url(
+            project_id, location, model_name, "predict"
+        )
+        self._auth_provider = auth_provider
+        self._http_client = http_client
+        self._output_dimensionality = output_dimensionality
 
-    def __call__(self, input: chromadb.Documents) -> chromadb.Embeddings:
-        from vertexai.language_models import TextEmbeddingModel
+    def _embed_single(self, text: str) -> list[float]:
+        payload: dict[str, typing.Any] = {
+            "instances": [{"content": text[:_MAX_EMBED_TEXT_CHARS]}],
+            "parameters": {
+                "autoTruncate": True,
+                "outputDimensionality": self._output_dimensionality,
+            },
+        }
+        for attempt in range(_MAX_EMBED_RETRIES + 1):
+            try:
+                data = _post_vertex_json(
+                    self._http_client,
+                    self._auth_provider,
+                    self._url,
+                    payload,
+                    "predict",
+                )
+            except _VertexAPIError as exc:
+                if (
+                    exc.status_code in _RETRYABLE_STATUS_CODES
+                    and attempt < _MAX_EMBED_RETRIES
+                ):
+                    time.sleep(2**attempt)
+                    continue
+                raise
+            predictions = data.get("predictions")
+            if not isinstance(predictions, list) or not predictions:
+                raise ValueError("Vertex AI embedding response contained no predictions.")
+            first = predictions[0]
+            embeddings = first.get("embeddings") if isinstance(first, dict) else None
+            values = embeddings.get("values") if isinstance(embeddings, dict) else None
+            if not isinstance(values, list) or not values:
+                raise ValueError("Vertex AI embedding prediction missing values.")
+            vector: list[float] = []
+            for v in values:
+                if isinstance(v, bool) or not isinstance(v, int | float):
+                    raise ValueError("Vertex AI embedding contains non-numeric value.")
+                fv = float(v)
+                if not math.isfinite(fv):
+                    raise ValueError("Vertex AI embedding contains non-finite value.")
+                vector.append(fv)
+            return vector
+        raise RuntimeError("Exceeded Vertex AI embedding retries.")
 
-        model = TextEmbeddingModel.from_pretrained(self.model_name)
-
-        # Batch requests to prevent hitting the 20,000 total tokens per request limit.
-        batch_size = 20
-        all_embeddings = []
-        for i in range(0, len(input), batch_size):
-            batch = input[i : i + batch_size]
-            embeddings = model.get_embeddings(batch)
-            all_embeddings.extend([emb.values for emb in embeddings])
-        return all_embeddings
+    def __call__(self, input: Embeddable) -> chromadb.Embeddings:
+        items = list(input)
+        if len(items) > _MAX_EMBED_BATCH:
+            raise ValueError(
+                f"Embedding batch size {len(items)} exceeds limit {_MAX_EMBED_BATCH}."
+            )
+        vectors = [self._embed_single(str(item)) for item in items]
+        return typing.cast(chromadb.Embeddings, vectors)
 
 
 class GenerativeAI(ports.GenAI):
@@ -145,44 +381,114 @@ class GenerativeAI(ports.GenAI):
         creds_path: str | None = None,
         location: str = "us-central1",
         embedding_model: str = "text-embedding-004",
-    ):
-        from google.oauth2 import service_account
-
-        credentials = None
-        if creds_path:
-            credentials = service_account.Credentials.from_service_account_file(
-                creds_path
+        embedding_location: str | None = None,
+        thinking_level: str = "LOW",
+        enable_gemini_4_upgrade: bool = False,
+        http_client: httpx.Client | None = None,
+        auth_provider: _VertexAuthProvider | None = None,
+        chroma_client: typing.Any | None = None,
+    ) -> None:
+        normalized_thinking = (thinking_level or "").strip().upper() or "LOW"
+        if enable_gemini_4_upgrade and normalized_thinking not in _VALID_THINKING_LEVELS:
+            raise ValueError(
+                f"Unsupported thinking_level {thinking_level!r}; expected one of "
+                f"{sorted(_VALID_THINKING_LEVELS)}"
             )
 
-        vertexai.init(project=project_id, location=location, credentials=credentials)
-        self.model_version = model_version
-        self.model = GenerativeModel(model_version)
-        self._instruction_models: dict[str, GenerativeModel] = {}
-        self.embedding_model = embedding_model
-        self.project_id = project_id
-        self.location = location
-        self.chroma_client = chromadb.PersistentClient(path="./chroma_data")
+        resolved_embedding_location = (
+            (embedding_location or "").strip()
+            or ("us-central1" if location.strip().lower() == "global" else location)
+        )
+
+        self.project_id = project_id.strip()
+        self.model_version = model_version.strip()
+        self.location = location.strip().lower()
+        self.thinking_level = normalized_thinking
+        self.enable_gemini_4_upgrade = enable_gemini_4_upgrade
+        self.embedding_model = embedding_model.strip()
+        self.embedding_location = resolved_embedding_location.strip().lower()
+        self._generate_url = _build_vertex_endpoint_url(
+            self.project_id,
+            self.location,
+            self.model_version,
+            "generateContent",
+        )
+        self._owns_auth_provider = auth_provider is None
+        self._auth_provider = (
+            auth_provider
+            if auth_provider is not None
+            else _VertexAuthProvider(creds_path=creds_path)
+        )
+        self._owns_http_client = http_client is None
+        self._http_client = (
+            http_client
+            if http_client is not None
+            else httpx.Client(timeout=_VERTEX_HTTP_TIMEOUT, follow_redirects=False)
+        )
+        self.chroma_client = (
+            chroma_client
+            if chroma_client is not None
+            else chromadb.PersistentClient(path="./chroma_data")
+        )
         self.embedding_function = VertexAIEmbeddingFunction(
-            model_name=self.embedding_model
+            project_id=self.project_id,
+            location=self.embedding_location,
+            model_name=self.embedding_model,
+            auth_provider=self._auth_provider,
+            http_client=self._http_client,
         )
         self.collections: dict[str, typing.Any] = {}
 
-    def _get_model(self, system_instruction: str | None = None) -> GenerativeModel:
-        if not system_instruction:
-            return self.model
-        cache = getattr(self, "_instruction_models", None)
-        if cache is None:
-            cache = {}
-            self._instruction_models = cache
-        model = cache.get(system_instruction)
-        if model is None:
-            model_name = getattr(self, "model_version", "gemini-2.5-flash")
-            model = GenerativeModel(
-                model_name,
-                system_instruction=[system_instruction],
-            )
-            cache[system_instruction] = model
-        return model
+    def close(self) -> None:
+        if self._owns_http_client:
+            self._http_client.close()
+        if self._owns_auth_provider:
+            self._auth_provider.close()
+
+    def _generate_content(
+        self,
+        *,
+        system_instruction: str,
+        user_parts: list[dict[str, typing.Any]],
+        max_output_tokens: int | None = None,
+        temperature: float | None = None,
+        response_mime_type: str | None = None,
+        response_schema: dict[str, typing.Any] | None = None,
+    ) -> str:
+        payload: dict[str, typing.Any] = {
+            "systemInstruction": {"parts": [{"text": system_instruction}]},
+            "contents": [{"role": "user", "parts": user_parts}],
+        }
+        generation_config: dict[str, typing.Any] = {}
+        if self.enable_gemini_4_upgrade:
+            generation_config["thinkingConfig"] = {
+                "thinkingLevel": self.thinking_level
+            }
+        elif temperature is not None:
+            generation_config["temperature"] = temperature
+        effective_max_tokens = (
+            max_output_tokens
+            if max_output_tokens is not None
+            else (4096 if self.enable_gemini_4_upgrade else 2048)
+        )
+        generation_config["maxOutputTokens"] = max(
+            1, min(int(effective_max_tokens), _MAX_OUTPUT_TOKENS_CEILING)
+        )
+        if response_mime_type is not None:
+            generation_config["responseMimeType"] = response_mime_type
+        if response_schema is not None:
+            generation_config["responseSchema"] = response_schema
+        if generation_config:
+            payload["generationConfig"] = generation_config
+
+        data = _post_vertex_json(
+            self._http_client,
+            self._auth_provider,
+            self._generate_url,
+            payload,
+            "generateContent",
+        )
+        return _extract_candidate_text(data)
 
     def generate_words(
         self,
@@ -194,6 +500,8 @@ class GenerativeAI(ports.GenAI):
         Method generates x amount of words.
         """
         target_qty = int(qty_words)
+        if not 1 <= target_qty <= 200:
+            raise ValueError("qty_words must be between 1 and 200.")
         qty = target_qty + 100
         # ruff: noqa: E501
         match question_type:
@@ -232,36 +540,51 @@ class GenerativeAI(ports.GenAI):
                 )
 
         system_instruction = f"{base_instruction}\n\n{_DATA_ONLY_POLICY}"
-        model = self._get_model(system_instruction=system_instruction)
 
-        def _build_contents(requested_qty: int) -> list[Content]:
-            parts = [Part.from_text(f"<requested_count>{requested_qty}</requested_count>")]
+        def _build_user_parts(requested_qty: int) -> list[dict[str, typing.Any]]:
+            parts: list[dict[str, typing.Any]] = [
+                {"text": f"<requested_count>{requested_qty}</requested_count>"}
+            ]
             if block_words:
                 parts.append(
-                    Part.from_text(
-                        prompt_safety.wrap_untrusted_xml(
+                    {
+                        "text": prompt_safety.wrap_untrusted_xml(
                             "blocked_words",
                             " ".join(block_words),
                         )
-                    )
+                    }
                 )
-            return [Content(role="user", parts=parts)]
-
-        import time
-
-        from google.api_core import exceptions as google_exceptions
+            return parts
 
         try:
-            response = model.generate_content(contents=_build_contents(qty))
-        except google_exceptions.ResourceExhausted:
+            response_text = self._generate_content(
+                system_instruction=system_instruction,
+                user_parts=_build_user_parts(qty),
+            )
+        except _VertexAPIError as exc:
+            if exc.status_code not in _RETRYABLE_STATUS_CODES:
+                raise
             time.sleep(2)
-            response = model.generate_content(contents=_build_contents(qty))
+            response_text = self._generate_content(
+                system_instruction=system_instruction,
+                user_parts=_build_user_parts(qty),
+            )
         if question_type == models.QuestionType.PHRASES:
             return prompt_safety.sanitize_feedback_text(
-                response.text,
+                response_text,
                 max_length=prompt_safety.MAX_GENERATED_TEXT_LENGTH,
             )
-        words_list = list(set(response.text.split()))
+        blocked_set = {w.strip().lower() for w in (block_words or []) if w.strip()}
+
+        def _clean_words(raw: str) -> list[str]:
+            tokens: list[str] = []
+            for tok in raw.split():
+                safe = prompt_safety.sanitize_feedback_text(tok, max_length=64)
+                if safe and safe.lower() not in blocked_set:
+                    tokens.append(safe)
+            return tokens
+
+        words_list = list(set(_clean_words(response_text)))
 
         retry_count = 0
         while len(words_list) < target_qty and retry_count < 3:
@@ -270,13 +593,12 @@ class GenerativeAI(ports.GenAI):
                 time.sleep(wait_time)
 
                 additional_qty = target_qty - len(words_list) + 20
-                additional_response = model.generate_content(
-                    contents=_build_contents(additional_qty)
+                additional_text = self._generate_content(
+                    system_instruction=system_instruction,
+                    user_parts=_build_user_parts(additional_qty),
                 )
-                words_list = list(set(words_list + additional_response.text.split()))
+                words_list = list(set(words_list + _clean_words(additional_text)))
                 retry_count += 1
-            except google_exceptions.ResourceExhausted:
-                break
             except Exception:
                 break
 
@@ -293,6 +615,8 @@ class GenerativeAI(ports.GenAI):
         """
         Method generates a multiple choice question using separated system/user channels.
         """
+        if not 2 <= qty <= 10:
+            raise ValueError("qty must be between 2 and 10.")
         task_rules = [
             "Gere uma questão de múltipla escolha em formato JSON para jovens em processo de alfabetização.",
             "Responda em português brasileiro, sem formatações HTML ou markdown.",
@@ -316,47 +640,41 @@ class GenerativeAI(ports.GenAI):
             )
 
         system_instruction = " ".join(task_rules) + f"\n\n{_DATA_ONLY_POLICY}"
-        user_parts: list[Part] = []
+        user_parts: list[dict[str, typing.Any]] = []
         if text:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
+                {
+                    "text": prompt_safety.wrap_untrusted_xml(
                         "reference_text",
                         text,
                         max_length=prompt_safety.MAX_REFERENCE_MATERIAL_LENGTH,
                     )
-                )
+                }
             )
         if user_input:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml("topic_input", user_input)
-                )
+                {"text": prompt_safety.wrap_untrusted_xml("topic_input", user_input)}
             )
         if block_questions:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
+                {
+                    "text": prompt_safety.wrap_untrusted_xml(
                         "blocked_questions",
                         "\n".join(block_questions),
                     )
-                )
+                }
             )
         if not user_parts:
-            user_parts.append(
-                Part.from_text("<request>generate_multiple_choice</request>")
-            )
+            user_parts.append({"text": "<request>generate_multiple_choice</request>"})
 
-        model = self._get_model(system_instruction=system_instruction)
-        response = model.generate_content(
-            contents=[Content(role="user", parts=user_parts)],
-            generation_config=GenerationConfig(
-                temperature=0.4,
-                response_mime_type="application/json",
-                response_schema=_MULTIPLE_CHOICE_RESPONSE_SCHEMA,
-            ),
+        response_text = self._generate_content(
+            system_instruction=system_instruction,
+            user_parts=user_parts,
+            temperature=0.4,
+            response_mime_type="application/json",
+            response_schema=_MULTIPLE_CHOICE_RESPONSE_SCHEMA,
         )
-        question_data = _parse_json_object(response.text)
+        question_data = _parse_json_object(response_text)
         if question_data is None:
             raise ValueError("Model returned invalid JSON for multiple choice question.")
 
@@ -365,28 +683,33 @@ class GenerativeAI(ports.GenAI):
         if not isinstance(raw_question, str) or not isinstance(raw_answers, list):
             raise ValueError("Model returned malformed multiple choice payload.")
 
-        sanitized_answers: list[dict[str, typing.Any]] = []
-        for item in raw_answers:
-            if not isinstance(item, dict):
-                continue
-            answer_text = item.get("answer")
-            is_correct = item.get("is_correct")
-            if isinstance(answer_text, str) and isinstance(is_correct, bool):
-                sanitized_answers.append(
-                    {
-                        "answer": prompt_safety.sanitize_feedback_text(
-                            answer_text,
-                            max_length=500,
-                        ),
-                        "is_correct": is_correct,
-                    }
-                )
+        sanitized_answers: list[dict[str, typing.Any]] = [
+            {
+                "answer": prompt_safety.sanitize_feedback_text(
+                    item["answer"],
+                    max_length=500,
+                ),
+                "is_correct": item["is_correct"],
+            }
+            for item in raw_answers
+            if isinstance(item, dict)
+            and isinstance(item.get("answer"), str)
+            and isinstance(item.get("is_correct"), bool)
+        ][:qty]
+
+        sanitized_question = prompt_safety.sanitize_feedback_text(
+            raw_question,
+            max_length=1000,
+        )
+        if (
+            not sanitized_question
+            or len(sanitized_answers) < 2
+            or not any(a["is_correct"] for a in sanitized_answers)
+        ):
+            raise ValueError("Model returned invalid multiple choice payload.")
 
         return {
-            "question": prompt_safety.sanitize_feedback_text(
-                raw_question,
-                max_length=1000,
-            ),
+            "question": sanitized_question,
             "answers": sanitized_answers,
         }
 
@@ -407,22 +730,20 @@ class GenerativeAI(ports.GenAI):
             "O título deve ser apenas texto puro na primeira linha.\n\n"
             f"{_DATA_ONLY_POLICY}"
         )
-        model = self._get_model(system_instruction=system_instruction)
-        user_content = Content(
-            role="user",
-            parts=[
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
+        response_text = self._generate_content(
+            system_instruction=system_instruction,
+            user_parts=[
+                {
+                    "text": prompt_safety.wrap_untrusted_xml(
                         "subject",
                         subject,
                         max_length=500,
                     )
-                )
+                }
             ],
         )
-        response = model.generate_content(contents=[user_content])
         return prompt_safety.sanitize_feedback_text(
-            response.text,
+            response_text,
             max_length=prompt_safety.MAX_GENERATED_TEXT_LENGTH,
         )
 
@@ -466,51 +787,49 @@ class GenerativeAI(ports.GenAI):
             f"{_DATA_ONLY_POLICY}"
         )
 
-        user_parts: list[Part] = []
+        user_parts: list[dict[str, typing.Any]] = []
         if relevant_chunks:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
+                {
+                    "text": prompt_safety.wrap_untrusted_xml(
                         "reference_material",
                         "\n\n".join(relevant_chunks),
                         max_length=prompt_safety.MAX_REFERENCE_MATERIAL_LENGTH,
                     )
-                )
+                }
             )
         if text_data:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
+                {
+                    "text": prompt_safety.wrap_untrusted_xml(
                         "reference_text",
                         text_data,
                         max_length=prompt_safety.MAX_REFERENCE_MATERIAL_LENGTH,
                     )
-                )
+                }
             )
         if user_input:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml("topic_input", user_input)
-                )
+                {"text": prompt_safety.wrap_untrusted_xml("topic_input", user_input)}
             )
         if block_questions:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
+                {
+                    "text": prompt_safety.wrap_untrusted_xml(
                         "blocked_questions",
                         "\n".join(block_questions),
                     )
-                )
+                }
             )
         if not user_parts:
-            user_parts.append(Part.from_text("<request>generate_question</request>"))
+            user_parts.append({"text": "<request>generate_question</request>"})
 
-        model = self._get_model(system_instruction=system_instruction)
-        response = model.generate_content(
-            contents=[Content(role="user", parts=user_parts)]
+        response_text = self._generate_content(
+            system_instruction=system_instruction,
+            user_parts=user_parts,
         )
         return prompt_safety.sanitize_feedback_text(
-            response.text,
+            response_text,
             max_length=1000,
         )
 
@@ -539,31 +858,27 @@ class GenerativeAI(ports.GenAI):
         question_text: str,
         raw_tts: str,
         relevant_chunks: list[str],
-    ) -> list[Part]:
-        user_parts: list[Part] = []
+    ) -> list[dict[str, typing.Any]]:
+        user_parts: list[dict[str, typing.Any]] = []
         if relevant_chunks:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
+                {
+                    "text": prompt_safety.wrap_untrusted_xml(
                         "reference_material",
                         "\n\n".join(relevant_chunks),
                         max_length=prompt_safety.MAX_REFERENCE_MATERIAL_LENGTH,
                     )
-                )
+                }
             )
         user_parts.append(
-            Part.from_text(
-                prompt_safety.wrap_untrusted_xml("question_text", question_text)
-            )
+            {"text": prompt_safety.wrap_untrusted_xml("question_text", question_text)}
         )
         user_parts.append(
-            Part.from_text(
-                prompt_safety.wrap_untrusted_xml("student_response", raw_tts)
-            )
+            {"text": prompt_safety.wrap_untrusted_xml("student_response", raw_tts)}
         )
         if not prompt_safety.has_substantive_speech(raw_tts):
             user_parts.append(
-                Part.from_text("<response_status>no_speech_detected</response_status>")
+                {"text": "<response_status>no_speech_detected</response_status>"}
             )
         return user_parts
 
@@ -623,31 +938,34 @@ class GenerativeAI(ports.GenAI):
             "sem HTML, sem scripts, sem links e sem markdown."
         )
 
-        contents = [
-            Content(
-                role="user",
-                parts=self._build_evaluation_parts(
-                    question_text,
-                    raw_tts,
-                    relevant_chunks,
-                ),
-            )
-        ]
-        generation_config = GenerationConfig(
-            temperature=0.0,
-            max_output_tokens=512,
-            response_mime_type="application/json",
-            response_schema=_EVALUATE_RESPONSE_SCHEMA,
+        eval_parts = self._build_evaluation_parts(
+            question_text,
+            raw_tts,
+            relevant_chunks,
         )
-        model = self._get_model(system_instruction=system_instruction)
+        eval_max_tokens = 2048 if self.enable_gemini_4_upgrade else 512
 
         for _attempt in range(_MAX_EVALUATE_ATTEMPTS):
             try:
-                response = model.generate_content(
-                    contents=contents,
-                    generation_config=generation_config,
+                raw_response_text = self._generate_content(
+                    system_instruction=system_instruction,
+                    user_parts=eval_parts,
+                    temperature=0.0,
+                    max_output_tokens=eval_max_tokens,
+                    response_mime_type="application/json",
+                    response_schema=_EVALUATE_RESPONSE_SCHEMA,
                 )
-                raw_response_text = getattr(response, "text", "")
+            except _VertexAPIError as exc:
+                logger.warning(
+                    "Vertex AI call failed during evaluate_test (status=%s).",
+                    exc.status_code,
+                )
+                if (
+                    exc.status_code is not None
+                    and exc.status_code not in _RETRYABLE_STATUS_CODES
+                ):
+                    break
+                continue
             except Exception:
                 logger.warning("Model call failed during evaluate_test.")
                 continue
@@ -778,47 +1096,46 @@ class GenerativeAI(ports.GenAI):
             f"{_DATA_ONLY_POLICY}"
         )
 
-        user_parts: list[Part] = [
-            Part.from_text(
-                prompt_safety.wrap_untrusted_xml(
+        user_parts: list[dict[str, typing.Any]] = [
+            {
+                "text": prompt_safety.wrap_untrusted_xml(
                     "exam_metrics",
                     "\n".join(metric_lines)
                     if metric_lines
                     else "Sem métricas registradas.",
                 )
-            )
+            }
         ]
         for fb in feedback_list_short:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
+                {
+                    "text": prompt_safety.wrap_untrusted_xml(
                         "feedback_item",
                         f"[Comunicação e resolução de problemas] {fb}",
                         max_length=600,
                     )
-                )
+                }
             )
         for fb in feedback_list_industry:
             user_parts.append(
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
+                {
+                    "text": prompt_safety.wrap_untrusted_xml(
                         "feedback_item",
                         f"[Áreas da Indústria] {fb}",
                         max_length=600,
                     )
-                )
+                }
             )
 
-        model = self._get_model(system_instruction=system_instruction)
-        response = model.generate_content(
-            contents=[Content(role="user", parts=user_parts)],
-            generation_config=GenerationConfig(
-                temperature=0.2,
-                max_output_tokens=512,
-            ),
+        feedback_max_tokens = 2048 if self.enable_gemini_4_upgrade else 512
+        response_text = self._generate_content(
+            system_instruction=system_instruction,
+            user_parts=user_parts,
+            temperature=0.2,
+            max_output_tokens=feedback_max_tokens,
         )
         return prompt_safety.sanitize_feedback_text(
-            getattr(response, "text", ""),
+            response_text,
             max_length=prompt_safety.MAX_EXAM_FEEDBACK_LENGTH,
         )
 
@@ -962,6 +1279,14 @@ class GenerativeAI(ports.GenAI):
         chunks = chunk_text(text)
         if not chunks:
             return
+        if len(chunks) > _MAX_EMBED_BATCH:
+            logger.warning(
+                "Truncating document %s from %d to %d chunks for embedding.",
+                doc_id,
+                len(chunks),
+                _MAX_EMBED_BATCH,
+            )
+            chunks = chunks[:_MAX_EMBED_BATCH]
 
         documents = chunks
         ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
@@ -971,7 +1296,6 @@ class GenerativeAI(ports.GenAI):
             for i in range(len(chunks))
         ]
 
-        import asyncio
         await asyncio.to_thread(
             collection.add,
             documents=documents,
@@ -985,7 +1309,6 @@ class GenerativeAI(ports.GenAI):
                 name="pedagogical_kb",
                 embedding_function=self.embedding_function
             )
-            import asyncio
             await asyncio.to_thread(
                 collection.delete,
                 where={"doc_id": doc_id}
@@ -1006,11 +1329,11 @@ class GenerativeAI(ports.GenAI):
         except Exception:
             return []
 
-        import asyncio
+        safe_limit = max(1, min(int(limit), 20))
         results = await asyncio.to_thread(
             collection.query,
             query_texts=[query_text],
-            n_results=limit
+            n_results=safe_limit
         )
 
         output = []
@@ -1034,27 +1357,22 @@ class GenerativeAI(ports.GenAI):
             "Do not output HTML, markdown format, links, or bullet points; return only a plain paragraph.\n\n"
             f"{_DATA_ONLY_POLICY}"
         )
-        user_content = Content(
-            role="user",
-            parts=[
-                Part.from_text(
-                    prompt_safety.wrap_untrusted_xml(
-                        "document_text",
-                        text[: prompt_safety.MAX_KB_DESCRIPTION_INPUT_LENGTH],
-                        max_length=prompt_safety.MAX_KB_DESCRIPTION_INPUT_LENGTH,
-                    )
+        user_parts: list[dict[str, typing.Any]] = [
+            {
+                "text": prompt_safety.wrap_untrusted_xml(
+                    "document_text",
+                    text[: prompt_safety.MAX_KB_DESCRIPTION_INPUT_LENGTH],
+                    max_length=prompt_safety.MAX_KB_DESCRIPTION_INPUT_LENGTH,
                 )
-            ],
-        )
-        model = self._get_model(system_instruction=system_instruction)
-        import asyncio
-
-        response = await asyncio.to_thread(
-            model.generate_content,
-            contents=[user_content],
+            }
+        ]
+        response_text = await asyncio.to_thread(
+            self._generate_content,
+            system_instruction=system_instruction,
+            user_parts=user_parts,
         )
         return prompt_safety.sanitize_feedback_text(
-            getattr(response, "text", ""),
+            response_text,
             max_length=1000,
         )
 

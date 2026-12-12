@@ -186,7 +186,7 @@ def test_speech_to_text_v2_chirp_uses_regional_endpoint_and_caches_recognizer(
     monkeypatch: pytest.MonkeyPatch,
     mock_storage: ports.Storage,
 ) -> None:
-    """SpeechToTextV2Chirp must align us-central1 endpoint/parent and cache lookup."""
+    """SpeechToTextV2Chirp defaults to us multi-region endpoint and chirp_3 cache."""
     async_endpoints: list[str] = []
     sync_endpoints: list[str] = []
     list_requests: list[str] = []
@@ -203,8 +203,8 @@ def test_speech_to_text_v2_chirp_uses_regional_endpoint_and_caches_recognizer(
             list_requests.append(request.parent)
             return [
                 SimpleNamespace(
-                    model="chirp",
-                    name="projects/test-project/locations/us-central1/recognizers/chirp-1",
+                    model="chirp_3",
+                    name="projects/test-project/locations/us/recognizers/chirp3-1",
                 )
             ]
 
@@ -221,15 +221,15 @@ def test_speech_to_text_v2_chirp_uses_regional_endpoint_and_caches_recognizer(
 
     assert (
         first.recognizer_name
-        == "projects/test-project/locations/us-central1/recognizers/chirp-1"
+        == "projects/test-project/locations/us/recognizers/chirp3-1"
     )
     assert second.recognizer_name == first.recognizer_name
     assert async_endpoints == [
-        "us-central1-speech.googleapis.com",
-        "us-central1-speech.googleapis.com",
+        "us-speech.googleapis.com",
+        "us-speech.googleapis.com",
     ]
-    assert sync_endpoints == ["us-central1-speech.googleapis.com"]
-    assert list_requests == ["projects/test-project/locations/us-central1"]
+    assert sync_endpoints == ["us-speech.googleapis.com"]
+    assert list_requests == ["projects/test-project/locations/us"]
 
 
 def test_engine_sqlalchemy_pool_defaults_bounded_for_small_cloud_sql(
