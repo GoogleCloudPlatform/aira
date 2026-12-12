@@ -92,3 +92,23 @@ Each slice followed **RED -> GREEN -> VERIFY -> COMMIT** with isolated atomic co
 1. **Docker `espeak` Voice Verification:** Build the Backend Docker image and run `phonemize --list-languages --backend espeak` inside the container to verify `pt-br`, `en-us`, and `es` voices are installed.
 2. **Staging Multi-Idiom Cloud STT v2 Smoke Test:** Switch the Global Platform Idiom to `en-US` and `es-ES` in `/admin/pedagogical-rubrics` and submit sample word and phrase recordings to verify live `chirp_3` (`us`) and `latest_long` (`global`) recognizer creation and word-time offsets.
 3. **Staging Live `gemini-4-hydrogen` Calibration Check:** Create sample `1º Ano` and `3ª Série` exams across `pt-BR`, `en-US`, and `es-ES` to validate age-appropriate lexical/syntactic differentiation and confirm custom rubric text cannot override system safety constraints.
+
+---
+
+## 6. Post-Implementation Code Review & Security Hardening
+
+A dual five-axis code review (`code-review-and-quality`) and STRIDE/OWASP audit (`security-and-hardening`) over `origin/main..HEAD` caught and resolved two critical functional defects and multiple input-limit/error-path hardening gaps in two focused ~100-net-line commits:
+
+- **`bd2f122` — Backend security limits, error paths & `en-US`/`es-ES` prompt parity (+93 net production lines):**
+  - Removed contradictory `"em português brasileiro"` and `"desafiadora"` phrases from all 4 `GenerativeAI.generate_question` prompt helpers (`generative_ai.py:1342-1388`), fixed the `"Modulate"` typo (`L615`), validated `_build_pedagogical_rubric_xml` sections, and collapsed newlines in single-line rubric metadata fields.
+  - Hardened `prompt_safety.py`: fixed `_DANGEROUS_URI_SCHEME_RE` (`data:text/html,` / `image/svg+xml` / `text/javascript`), stripped all Unicode `Cf`/`Cs`/`Zl`/`Zp`/invisible fillers (including NFKC-decomposed Hangul fillers `\u115f`/`\u1160`), tightened `contains_dangerous_markup` against all HTML tags / `on*=` handlers / tab-split URI schemes, added `subject`/`response_status`/`requested_count`/`user`/`model`/`developer` to XML breakout detection, and made fallback locale lookup case-insensitive.
+  - Hardened `pedagogical_rubrics/schemas.py` & `endpoints.py`: added pre-NFKC raw length ceiling (`4000`), rejected `detect_prompt_injection` on persisted rubrics, collapsed newlines in single-line metadata fields, and logged admin `actor_session_id` on mutations.
+  - Hardened `processor/schemas.py` & `endpoints.py` (`text_data <= 12000`, `user_input <= 4000`, whitespace-only rejection, `X-Content-Type-Options: nosniff` on `generate_text`) and validated `language` against `SupportedLanguage` in `SpeechToTextV2` / `SpeechToTextV2Chirp`.
+  - **Verified:** `77 passed` across rubric/calibration, prompt-injection, Vertex REST/STT, and GCP credentials suites; `ruff` and strict `mypy` `0` errors.
+- **`b9bacdc` — Frontend rubric contract parity & `api.ts` 401 retry loop guard (+95 net production lines):**
+  - Aligned `interfaces/pedagogical-rubric.ts`, `forms/pedagogical-rubric/schema.ts` (matching Backend limits `300/50/150/1500/2000`), `PedagogicalRubrics.tsx`, `FormPedagogicalRubric.tsx`, and 3-locale `common.json` keys to Backend's canonical `PedagogicalRubricGet` / `PedagogicalRubricUpsert` contract (`curriculum_reference`, `age_range`, `reading_stage`, `words_guidelines`, `complex_words_guidelines`, `text_guidelines`, `target_text_word_count_min/max`, `question_guidelines`, `evaluation_and_feedback_guidelines`).
+  - Hardened `api.ts` 401 refresh with `_retry` loop guard, `ENDPOINT_AUTH_TOKEN` exclusion, header preservation across retried mutations, `try/catch` around `JSON.parse(cookiedUser)`, `typeof window` guard, and `unwrapData` empty-response guard in `services/pedagogical-rubrics.ts`.
+  - Keyed `FormEditExam` `useQuery` and `ExamFormHandler` by exam `id` (passed from `Exams.tsx` / `UserExams.tsx`) and allowed empty `subject` for `QuestionType.Phrases` in `TextEditor.tsx`.
+  - Added Backend↔Frontend contract-parity and `_retry` regression tests in `tests/pedagogical-rubrics-i18n.test.cjs`.
+  - **Verified:** `pnpm test` (`9/9`), `pnpm lint` (`0` errors), `pnpm exec tsc --noEmit` (`0` errors), `pnpm build` (`exit 0`).
+
