@@ -50,7 +50,13 @@
           "shift_deleted": "Shift successfully deleted",
           "rubric_updated": "Pedagogical rubric saved successfully",
           "rubric_reset": "Pedagogical rubric restored to built-in default",
-          "platform_language_updated": "Global platform idiom updated successfully"
+          "platform_language_updated": "Global platform idiom updated successfully",
+          "reference_material_created": "Reference material created successfully",
+          "reference_material_updated": "Reference material updated successfully",
+          "reference_material_archived": "Reference material archived successfully",
+          "reference_material_restored": "Reference material restored successfully",
+          "reference_material_deleted": "Reference material deleted successfully",
+          "reference_material_retried": "Reference material reprocessing started"
         }
       },
       "errors": {
@@ -149,7 +155,18 @@
           "rubric_min_words_range": "Minimum narrative words must be an integer between 20 and 1000.",
           "rubric_max_words_range": "Maximum narrative words must be an integer between 20 and 1000.",
           "rubric_min_gt_max": "Minimum narrative words cannot exceed maximum narrative words.",
-          "rubric_text_too_long": "Text exceeds the maximum allowed length."
+          "rubric_text_too_long": "Text exceeds the maximum allowed length.",
+          "reference_material_required": "Every Specific Knowledge question must have a ready reference material attached.",
+          "reference_material_not_ready": "The selected reference material is still processing or failed. Wait until it is ready before saving or generating.",
+          "reference_material_archived": "Archived reference materials cannot be attached to new questions.",
+          "reference_material_in_use": "This reference material is referenced by assessments and cannot be deleted. Archive it instead.",
+          "reference_material_locked": "Extracted text is locked because this material is used by an assessment that has already started.",
+          "reference_material_not_found": "The selected reference material was not found.",
+          "reference_material_invalid_for_question_type": "Reference materials can only be attached to Specific Knowledge questions.",
+          "reference_material_upload_failed": "Could not upload the reference material. Please try again.",
+          "reference_material_unsupported_format": "Unsupported file format. Choose a supported document, PDF, image, audio, or video file.",
+          "reference_material_too_large": "The selected file exceeds the maximum allowed size for this format.",
+          "reference_material_extraction_error": "Could not extract text from the uploaded file. Check the file or replace it."
         },
         "exam": {
           "error_record": "Could not record",

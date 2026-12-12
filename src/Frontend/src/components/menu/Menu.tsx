@@ -1,6 +1,6 @@
 'use client'
 
-import { ICON_ACADEMIC_CAP, ICON_BOOK_OPEN, ICON_BUILDING_LIBRARY, ICON_CHART_PIE, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_CLIPBOARD_CHECK, ICON_COG, ICON_DOCUMENT_TEXT, ICON_HOME, ICON_NOTEPAD_TEXT, ICON_PRESENTATION_CHART_BAR, ICON_TABLE_CELLS, ICON_USER, ICON_USER_GROUP, ICON_GLOBE, ICON_MAP, ICON_BUILDING, ICON_LIST_ORDERED, ICON_CLOCK, ICON_CLOUD_ARROW_UP } from '@/constants/icons';
+import { ICON_ACADEMIC_CAP, ICON_BOOK_OPEN, ICON_BUILDING_LIBRARY, ICON_CHART_PIE, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_CLIPBOARD_CHECK, ICON_COG, ICON_DOCUMENT_TEXT, ICON_HOME, ICON_NOTEPAD_TEXT, ICON_PRESENTATION_CHART_BAR, ICON_TABLE_CELLS, ICON_USER, ICON_USER_GROUP, ICON_GLOBE, ICON_MAP, ICON_BUILDING, ICON_LIST_ORDERED, ICON_CLOCK, ICON_CLOUD_ARROW_UP, ICON_LIBRARY } from '@/constants/icons';
 import { SCOPE_ADMIN, SCOPE_DASHBOARD_VIEWER, SCOPE_EXAM_LIST, SCOPE_GROUP_LIST, SCOPE_ORGANIZATION_LIST, SCOPE_USER, SCOPE_USER_IMPERSONATE, SCOPE_USER_LIST } from '@/constants/rbac';
 import { useRBAC } from '@/context/rbac';
 import useIcon from '@/hooks/useIcon';
@@ -154,6 +154,14 @@ const Menu: React.FC = () => {
                     render: hasScopePermission([SCOPE_ADMIN]),
                     route: '/admin/pedagogical-rubrics',
                     order: 12,
+                },
+                {
+                    name: 'reference_materials',
+                    icon: ICON_LIBRARY,
+                    label: 'reference_materials',
+                    render: hasScopePermission([SCOPE_ADMIN]),
+                    route: '/admin/reference-materials',
+                    order: 13,
                 },
             ],
             open: pathname.includes('admin'),

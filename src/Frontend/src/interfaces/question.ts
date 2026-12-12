@@ -1,4 +1,5 @@
 import { ENUM_EXAM_STATUS_FINISHED, ENUM_EXAM_STATUS_NOT_STARTED, QuestionTheme, QuestionType } from "@/constants/enums";
+import { IReferenceMaterialSummary } from "./reference-material";
 
 export interface IAnswer {
     answer: string,
@@ -15,6 +16,8 @@ export interface IQuestionEditor {
     answers?: IAnswer[]
     status?: string;
     theme: QuestionTheme | null;
+    reference_material_id?: string | null;
+    reference_material?: IReferenceMaterialSummary | null;
 }
 
 export interface IQuestion {
@@ -29,6 +32,8 @@ export interface IQuestion {
     response?: any;
     answers?: IAnswer[]
     theme: QuestionTheme | null;
+    reference_material_id?: string | null;
+    reference_material?: IReferenceMaterialSummary | null;
 }
 
 export interface IQuestionsResponse {

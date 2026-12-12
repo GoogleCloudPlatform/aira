@@ -32,3 +32,5 @@ export const ENDPOINT_QUESTIONS = 'questions';
 
 export const ENDPOINT_PEDAGOGICAL_RUBRICS = 'pedagogical-rubrics';
 export const ENDPOINT_PEDAGOGICAL_RUBRICS_SETTINGS = 'pedagogical-rubrics/settings';
+
+export const ENDPOINT_REFERENCE_MATERIALS = 'admin/reference-materials';

@@ -40,10 +40,12 @@
         "button": {
             "generate_text": "Generate",
             "loading": "Loading...",
-            "select_grade_first": "Select a grade first to generate content"
+            "select_grade_first": "Select a grade first to generate content",
+            "select_reference_material_first": "Attach a ready reference material first to generate a Specific Knowledge question"
         },
         "input": {
             "reference": "Insert here the theme of the {question_type} question",
+            "specific_knowledge_optional_focus": "Optional focus topic or angle within the selected reference material",
             "text": "multiple choice",
             "words": "words",
             "complex_words": "complex words",

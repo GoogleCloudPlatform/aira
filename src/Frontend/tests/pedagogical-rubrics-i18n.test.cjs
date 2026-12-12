@@ -345,3 +345,208 @@ test("available exam grades endpoint, service, forms, group invalidations, and 3
         }
     }
 });
+
+test("reference materials endpoints, services, admin page, RBAC guard, and 3-locale i18n", () => {
+    const endpointsSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "constants", "endpoints.ts"),
+        "utf8"
+    );
+    assert.match(
+        endpointsSource,
+        /ENDPOINT_REFERENCE_MATERIALS\s*=\s*['"]admin\/reference-materials['"]/
+    );
+
+    const i18nConfigSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "libs", "i18n", "i18n-config.ts"),
+        "utf8"
+    );
+    assert.match(
+        i18nConfigSource,
+        /reference-materials\.json/,
+        "i18n-config.ts must register reference-materials.json"
+    );
+
+    const refServicePath = path.join(
+        frontendRoot,
+        "src",
+        "services",
+        "reference-materials.ts"
+    );
+    assert.ok(fs.existsSync(refServicePath), "services/reference-materials.ts must exist");
+    const refServiceSource = fs.readFileSync(refServicePath, "utf8");
+    assert.match(refServiceSource, /axios\.put\(/);
+    assert.match(refServiceSource, /content_type/);
+    assert.match(refServiceSource, /if \(!response\)/);
+    assert.match(refServiceSource, /if \(!response\?\.data\)/);
+    assert.match(refServiceSource, /export function isReferenceMaterialError\b/);
+    assert.match(refServiceSource, /audio\/mp3/);
+    assert.match(refServiceSource, /audio\/x-wav/);
+    assert.match(refServiceSource, /audio\/x-m4a/);
+    assert.match(refServiceSource, /text\/x-markdown/);
+    assert.match(refServiceSource, /application\/octet-stream/);
+
+    const examServiceSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "services", "exam.ts"),
+        "utf8"
+    );
+    assert.match(examServiceSource, /isReferenceMaterialError/);
+
+    const questionsServiceSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "services", "questions.ts"),
+        "utf8"
+    );
+    assert.match(questionsServiceSource, /reference_material_id/);
+    assert.match(questionsServiceSource, /if \(!response\?\.data\)/);
+    assert.doesNotMatch(
+        questionsServiceSource.slice(
+            questionsServiceSource.indexOf("export async function getQuestions")
+        ),
+        /reject\(null\)/,
+        "getQuestions must propagate errors instead of reject(null)"
+    );
+
+    const pagePath = path.join(
+        frontendRoot,
+        "src",
+        "app",
+        "[locale]",
+        "(signed)",
+        "admin",
+        "reference-materials",
+        "page.tsx"
+    );
+    assert.ok(fs.existsSync(pagePath), "Admin reference-materials page.tsx must exist");
+
+    const componentPath = path.join(
+        frontendRoot,
+        "src",
+        "components",
+        "reference-materials",
+        "ReferenceMaterials.tsx"
+    );
+    assert.ok(
+        fs.existsSync(componentPath),
+        "components/reference-materials/ReferenceMaterials.tsx must exist"
+    );
+    const componentSource = fs.readFileSync(componentPath, "utf8");
+    assert.match(componentSource, /useRBAC\(/);
+    assert.match(componentSource, /enabled:\s*isAdmin/);
+    assert.match(componentSource, /access_denied/);
+    assert.match(componentSource, /text-slate-800\s+dark:text-slate-100/);
+    assert.match(componentSource, /sm:max-w-2xl/);
+
+    const menuSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "menu", "Menu.tsx"),
+        "utf8"
+    );
+    assert.match(menuSource, /\/admin\/reference-materials/);
+    assert.match(menuSource, /reference_materials/);
+
+    const refMaterialKeys = [
+        "reference_materials.title",
+        "reference_materials.subtitle",
+        "reference_materials.access_denied",
+        "reference_materials.search_placeholder",
+        "reference_materials.filter_status_all",
+        "reference_materials.include_archived",
+        "reference_materials.add_text_button",
+        "reference_materials.upload_file_button",
+        "reference_materials.status_ready",
+        "reference_materials.status_processing",
+        "reference_materials.status_registering",
+        "reference_materials.status_failed",
+        "reference_materials.badge_archived",
+        "reference_materials.badge_locked",
+        "reference_materials.locked_banner",
+        "reference_materials.view_original",
+        "reference_materials.edit_button",
+        "reference_materials.retry_button",
+        "reference_materials.archive_button",
+        "reference_materials.restore_button",
+        "reference_materials.delete_button",
+        "reference_materials.delete_in_use_tooltip",
+        "reference_materials.empty_state",
+        "reference_materials.error_loading",
+    ];
+    const formKeys = [
+        "form.exam.reference_material",
+        "form.exam.select_reference_material",
+        "form.exam.reference_materials_loading",
+        "form.exam.no_reference_materials",
+        "form.exam.reference_materials_load_error",
+        "form.exam.retry_load_reference_materials",
+        "form.exam.add_new_reference_material",
+        "form.exam.replace_file",
+        "form.exam.processing_reference_material",
+        "form.exam.reference_material_failed",
+        "form.exam.legacy_theme_readonly_notice",
+        "form.exam.archived_material_readonly_notice",
+        "form.exam.preview_extracted_text",
+    ];
+    const textEditorKeys = [
+        "text-editor.button.select_reference_material_first",
+        "text-editor.input.specific_knowledge_optional_focus",
+    ];
+    const toastKeys = [
+        "toast.errors.form.reference_material_required",
+        "toast.errors.form.reference_material_not_ready",
+        "toast.errors.form.reference_material_archived",
+        "toast.errors.form.reference_material_in_use",
+        "toast.errors.form.reference_material_locked",
+        "toast.errors.form.reference_material_not_found",
+        "toast.errors.form.reference_material_invalid_for_question_type",
+        "toast.errors.form.reference_material_upload_failed",
+        "toast.errors.form.reference_material_unsupported_format",
+        "toast.errors.form.reference_material_too_large",
+        "toast.errors.form.reference_material_extraction_error",
+        "toast.success.form.reference_material_created",
+        "toast.success.form.reference_material_updated",
+        "toast.success.form.reference_material_archived",
+        "toast.success.form.reference_material_restored",
+        "toast.success.form.reference_material_deleted",
+        "toast.success.form.reference_material_retried",
+    ];
+
+    for (const locale of LOCALES) {
+        const commonBundle = require(path.join(i18nRoot, locale, "common.json"));
+        const refBundle = require(path.join(i18nRoot, locale, "reference-materials.json"));
+        const formBundle = require(path.join(i18nRoot, locale, "form.json"));
+        const editorBundle = require(path.join(i18nRoot, locale, "text-editor.json"));
+        const toastBundle = require(path.join(i18nRoot, locale, "toast.json"));
+
+        assert.equal(
+            typeof readNested(commonBundle, "sidebar.options.reference_materials"),
+            "string",
+            `${locale}/common.json missing sidebar.options.reference_materials`
+        );
+        for (const key of refMaterialKeys) {
+            const val = readNested(refBundle, key);
+            assert.equal(
+                typeof val,
+                "string",
+                `${locale}/reference-materials.json missing ${key}`
+            );
+            assert.ok(val.trim().length > 0, `${locale}/reference-materials.json empty ${key}`);
+        }
+        for (const key of formKeys) {
+            const val = readNested(formBundle, key);
+            assert.equal(typeof val, "string", `${locale}/form.json missing ${key}`);
+            assert.ok(val.trim().length > 0, `${locale}/form.json empty ${key}`);
+        }
+        for (const key of textEditorKeys) {
+            const val = readNested(editorBundle, key);
+            assert.equal(typeof val, "string", `${locale}/text-editor.json missing ${key}`);
+            assert.ok(val.trim().length > 0, `${locale}/text-editor.json empty ${key}`);
+        }
+        for (const key of toastKeys) {
+            const val = readNested(toastBundle, key);
+            assert.equal(typeof val, "string", `${locale}/toast.json missing ${key}`);
+            assert.ok(val.trim().length > 0, `${locale}/toast.json empty ${key}`);
+            assert.doesNotMatch(
+                val,
+                /\{[^}]+\}/,
+                `${locale}/toast.json key ${key} must be parameterless for FormMessage`
+            );
+        }
+    }
+});

@@ -7,6 +7,7 @@ import { IExam, IExamResponse, IExamsResponse } from "@/interfaces/exam";
 import { api } from "@/api/api";
 import { getURL } from "@/utils";
 import { usePaginationStore } from "@/store/pagination";
+import { isReferenceMaterialError } from "@/services/reference-materials";
 
 const AlertInstance = new Alert();
 
@@ -88,7 +89,7 @@ export async function createExam(data : any) : Promise<IExamResponse> {
         AlertInstance.alert(ALERT_SUCCESS, 'toast.success.form.exam_created');
         return response.data;
     } catch (error: unknown) {
-        if (!isGradeWithoutGroupsError(error)) {
+        if (!isGradeWithoutGroupsError(error) && !isReferenceMaterialError(error)) {
             AlertInstance.alert(ALERT_ERROR, 'error_api');
         }
         if (process.env.NODE_ENV === 'development') console.error('API ERROR: ' + error);
@@ -106,7 +107,7 @@ export async function updateExamById(id : string, data : any) : Promise<IExam> {
         AlertInstance.alert(ALERT_SUCCESS, 'toast.success.form.exam_updated');
         return response.data;
     } catch (error: unknown) {
-        if (!isGradeWithoutGroupsError(error)) {
+        if (!isGradeWithoutGroupsError(error) && !isReferenceMaterialError(error)) {
             AlertInstance.alert(ALERT_ERROR, 'error_api');
         }
         if (process.env.NODE_ENV === 'development') console.error('API ERROR: ' + error);

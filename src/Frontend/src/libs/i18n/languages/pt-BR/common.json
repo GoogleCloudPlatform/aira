@@ -75,7 +75,8 @@
             "cities": "Cidades",
             "upload_tutorial": "Upload de Tutorial(s)",
             "knowledge_base": "Base de Conhecimento",
-            "pedagogical_rubrics": "Rubricas Pedagógicas"
+            "pedagogical_rubrics": "Rubricas Pedagógicas",
+            "reference_materials": "Materiais de Referência"
         }
     },
     "pedagogical_rubrics": {

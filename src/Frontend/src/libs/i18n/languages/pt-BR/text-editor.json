@@ -40,10 +40,12 @@
         "button": {
             "generate_text": "Gerar",
             "loading": "Carregando...",
-            "select_grade_first": "Selecione uma série primeiro para gerar conteúdo"
+            "select_grade_first": "Selecione uma série primeiro para gerar conteúdo",
+            "select_reference_material_first": "Anexe um material de referência pronto antes de gerar uma questão de Conhecimentos Específicos"
         },
         "input": {
             "reference": "Insira aqui o tema da questão de {question_type}",
+            "specific_knowledge_optional_focus": "Tópico ou enfoque opcional dentro do material de referência selecionado",
             "text": "múltipla escolha",
             "words": "palavras",
             "complex_words": "palavras complexas",

@@ -50,7 +50,13 @@
           "shift_deleted": "Turno eliminado con éxito",
           "rubric_updated": "Rúbrica pedagógica guardada con éxito",
           "rubric_reset": "Rúbrica pedagógica restaurada a su valor predeterminado",
-          "platform_language_updated": "Idioma global de la plataforma actualizado con éxito"
+          "platform_language_updated": "Idioma global de la plataforma actualizado con éxito",
+          "reference_material_created": "Material de referencia creado con éxito",
+          "reference_material_updated": "Material de referencia actualizado con éxito",
+          "reference_material_archived": "Material de referencia archivado con éxito",
+          "reference_material_restored": "Material de referencia restaurado con éxito",
+          "reference_material_deleted": "Material de referencia eliminado con éxito",
+          "reference_material_retried": "Reprocesamiento del material de referencia iniciado"
         }
       },
       "errors": {
@@ -149,7 +155,18 @@
           "rubric_min_words_range": "El mínimo de palabras del texto debe ser un entero entre 20 y 1000.",
           "rubric_max_words_range": "El máximo de palabras del texto debe ser un entero entre 20 y 1000.",
           "rubric_min_gt_max": "El mínimo de palabras no puede superar el máximo de palabras.",
-          "rubric_text_too_long": "El texto supera la longitud máxima permitida."
+          "rubric_text_too_long": "El texto supera la longitud máxima permitida.",
+          "reference_material_required": "Cada pregunta de Conocimientos Específicos debe tener adjunto un material de referencia listo.",
+          "reference_material_not_ready": "El material de referencia seleccionado sigue procesándose o falló. Espere a que esté listo antes de guardar o generar.",
+          "reference_material_archived": "Los materiales de referencia archivados no pueden adjuntarse a nuevas preguntas.",
+          "reference_material_in_use": "Este material de referencia está vinculado a evaluaciones y no se puede eliminar. Archívelo en su lugar.",
+          "reference_material_locked": "El texto extraído está bloqueado porque este material se utiliza en una evaluación que ya comenzó.",
+          "reference_material_not_found": "No se encontró el material de referencia seleccionado.",
+          "reference_material_invalid_for_question_type": "Los materiales de referencia solo se pueden adjuntar a preguntas de Conocimientos Específicos.",
+          "reference_material_upload_failed": "No se pudo subir el material de referencia. Intente nuevamente.",
+          "reference_material_unsupported_format": "Formato de archivo no compatible. Elija un documento, PDF, imagen, audio o video válido.",
+          "reference_material_too_large": "El archivo seleccionado supera el tamaño máximo permitido para este formato.",
+          "reference_material_extraction_error": "No se pudo extraer texto del archivo subido. Revise el archivo o reemplácelo."
         },
         "exam": {
           "error_record": "No fue posible grabar",

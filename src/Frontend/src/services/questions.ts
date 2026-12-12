@@ -47,15 +47,32 @@ export async function getMultipleChoiceQuestion(qty_options: number, user_input:
     });
 }
 
-export async function getQuestions(question_type: string, user_input: string, text_data: string, block_questions: string[] | null, theme: QuestionTheme | null, grade: string) : Promise<IGenerateQuestionsResponse> {
-    return new Promise<IGenerateQuestionsResponse>(async (resolve, reject) => {
-        try {
-            await api.post(ENDPOINT_PROCESSOR_GENERATE_QUESTION, { question_type, user_input, text_data, block_questions, question_theme: theme, grade }).then(response => {
-                resolve(response.data);
-            });
-        } catch (e) {
-            if (process.env.NODE_ENV === 'development') console.log('PROMISE ERROR: ' + e);
-            reject(null);
-        }
-    });
+export async function getQuestions(
+    question_type: string,
+    user_input: string,
+    text_data: string,
+    block_questions: string[] | null,
+    theme: QuestionTheme | null,
+    grade: string,
+    reference_material_id?: string | null
+) : Promise<IGenerateQuestionsResponse> {
+    const payload: Record<string, unknown> = {
+        question_type,
+        user_input,
+        text_data,
+        block_questions,
+        question_theme: theme,
+        grade,
+    };
+    if (reference_material_id) {
+        payload.reference_material_id = reference_material_id;
+    }
+    const response = await api.post<IGenerateQuestionsResponse>(
+        ENDPOINT_PROCESSOR_GENERATE_QUESTION,
+        payload
+    );
+    if (!response?.data) {
+        throw new Error("Empty generated question response");
+    }
+    return response.data;
 }
