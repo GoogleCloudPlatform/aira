@@ -47,7 +47,10 @@
                 "series_deleted": "Série excluída com sucesso",
                 "shift_created": "Turno criado com sucesso",
                 "shift_updated": "Turno atualizado com sucesso",
-                "shift_deleted": "Turno excluído com sucesso"
+                "shift_deleted": "Turno excluído com sucesso",
+                "rubric_updated": "Rubrica pedagógica salva com sucesso",
+                "rubric_reset": "Rubrica pedagógica restaurada para o padrão nativo",
+                "platform_language_updated": "Idioma global da plataforma atualizado com sucesso"
             }
         },
         "errors": {
@@ -138,7 +141,14 @@
                 "delete_city": "Erro ao excluir Cidade, por favor tente novamente.",
                 "action_failed": "Ação falhou, por favor tente novamente.",
                 "generate_question": "Não foi possível gerar o conteúdo da questão. Tente novamente.",
-                "select_grade_first": "Selecione uma série antes de gerar questões."
+                "select_grade_first": "Selecione uma série antes de gerar questões.",
+                "rubric_update_failed": "Não foi possível salvar a rubrica pedagógica. Verifique os campos e tente novamente.",
+                "rubric_reset_failed": "Não foi possível restaurar a rubrica pedagógica. Tente novamente.",
+                "platform_language_update_failed": "Não foi possível atualizar o idioma global da plataforma. Tente novamente.",
+                "rubric_min_words_range": "O mínimo de palavras do texto deve ser um número inteiro entre 20 e 1000.",
+                "rubric_max_words_range": "O máximo de palavras do texto deve ser um número inteiro entre 20 e 1000.",
+                "rubric_min_gt_max": "O mínimo de palavras não pode ser maior que o máximo de palavras.",
+                "rubric_text_too_long": "O texto excede o tamanho máximo permitido."
             },
             "exam": {
                 "error_record": "Não foi possível gravar",

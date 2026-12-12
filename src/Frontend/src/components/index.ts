@@ -10,6 +10,7 @@ import States from "./locations/States";
 import Cities from "./locations/Cities";
 import Series from "./series/Series";
 import KnowledgeBase from "./knowledge-base/KnowledgeBase";
+import PedagogicalRubrics from "./pedagogical-rubrics/PedagogicalRubrics";
 
 export {
     ActionTable,
@@ -23,5 +24,6 @@ export {
     States,
     Cities,
     Series,
-    KnowledgeBase
+    KnowledgeBase,
+    PedagogicalRubrics
 }

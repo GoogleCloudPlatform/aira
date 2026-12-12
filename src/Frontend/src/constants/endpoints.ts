@@ -28,3 +28,6 @@ export const ENDPOINT_PROFILE = `${ENDPOINT_USERS}/me`;
 export const ENDPOINT_DASHBOARD = `${ENDPOINT_USERS}/dashboard`;
 
 export const ENDPOINT_QUESTIONS = 'questions';
+
+export const ENDPOINT_PEDAGOGICAL_RUBRICS = 'pedagogical-rubrics';
+export const ENDPOINT_PEDAGOGICAL_RUBRICS_SETTINGS = 'pedagogical-rubrics/settings';

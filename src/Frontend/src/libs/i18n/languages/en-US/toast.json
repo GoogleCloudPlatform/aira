@@ -47,7 +47,10 @@
           "series_deleted": "Series successfully deleted",
           "shift_created": "Shift successfully created",
           "shift_updated": "Shift successfully updated",
-          "shift_deleted": "Shift successfully deleted"
+          "shift_deleted": "Shift successfully deleted",
+          "rubric_updated": "Pedagogical rubric saved successfully",
+          "rubric_reset": "Pedagogical rubric restored to built-in default",
+          "platform_language_updated": "Global platform idiom updated successfully"
         }
       },
       "errors": {
@@ -138,7 +141,14 @@
           "delete_city": "Error deleting City, please try again.",
           "action_failed": "Action failed, please try again.",
           "generate_question": "Could not generate question content. Please try again.",
-          "select_grade_first": "Select a grade before generating questions."
+          "select_grade_first": "Select a grade before generating questions.",
+          "rubric_update_failed": "Could not save the pedagogical rubric. Please check the fields and try again.",
+          "rubric_reset_failed": "Could not reset the pedagogical rubric. Please try again.",
+          "platform_language_update_failed": "Could not update the global platform idiom. Please try again.",
+          "rubric_min_words_range": "Minimum narrative words must be an integer between 20 and 1000.",
+          "rubric_max_words_range": "Maximum narrative words must be an integer between 20 and 1000.",
+          "rubric_min_gt_max": "Minimum narrative words cannot exceed maximum narrative words.",
+          "rubric_text_too_long": "Text exceeds the maximum allowed length."
         },
         "exam": {
           "error_record": "Could not record",

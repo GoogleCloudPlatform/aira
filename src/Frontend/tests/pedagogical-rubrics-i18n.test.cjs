@@ -108,3 +108,97 @@ test("grade-first exam authoring i18n keys exist across all 3 locales", () => {
         }
     }
 });
+
+test("pedagogical rubrics admin CRUD routes, endpoints, and i18n keys exist across all 3 locales", () => {
+    const endpointsSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "constants", "endpoints.ts"),
+        "utf8"
+    );
+    assert.match(endpointsSource, /ENDPOINT_PEDAGOGICAL_RUBRICS\s*=\s*['"]pedagogical-rubrics['"]/);
+    assert.match(
+        endpointsSource,
+        /ENDPOINT_PEDAGOGICAL_RUBRICS_SETTINGS\s*=\s*['"]pedagogical-rubrics\/settings['"]/
+    );
+
+    const pagePath = path.join(
+        frontendRoot,
+        "src",
+        "app",
+        "[locale]",
+        "(signed)",
+        "admin",
+        "pedagogical-rubrics",
+        "page.tsx"
+    );
+    assert.ok(fs.existsSync(pagePath), "Admin pedagogical rubrics page.tsx must exist");
+
+    const commonKeys = [
+        "sidebar.options.pedagogical_rubrics",
+        "pedagogical_rubrics.title",
+        "pedagogical_rubrics.subtitle",
+        "pedagogical_rubrics.global_language_title",
+        "pedagogical_rubrics.global_language_description",
+        "pedagogical_rubrics.global_language_label",
+        "pedagogical_rubrics.save_language",
+        "pedagogical_rubrics.view_language_label",
+        "pedagogical_rubrics.active_badge",
+        "pedagogical_rubrics.status_default",
+        "pedagogical_rubrics.status_customized",
+        "pedagogical_rubrics.col_grade",
+        "pedagogical_rubrics.col_framework",
+        "pedagogical_rubrics.col_word_range",
+        "pedagogical_rubrics.col_status",
+        "pedagogical_rubrics.col_actions",
+        "pedagogical_rubrics.edit_button",
+        "pedagogical_rubrics.reset_button",
+        "pedagogical_rubrics.sheet_title",
+        "pedagogical_rubrics.sheet_subtitle",
+        "pedagogical_rubrics.field_framework_reference",
+        "pedagogical_rubrics.field_simple_words",
+        "pedagogical_rubrics.field_complex_words",
+        "pedagogical_rubrics.field_narrative_text",
+        "pedagogical_rubrics.field_questions",
+        "pedagogical_rubrics.field_evaluation",
+        "pedagogical_rubrics.field_feedback",
+        "pedagogical_rubrics.field_min_words",
+        "pedagogical_rubrics.field_max_words",
+        "pedagogical_rubrics.save_rubric",
+        "pedagogical_rubrics.cancel",
+        "pedagogical_rubrics.access_denied",
+        "pedagogical_rubrics.error_loading",
+    ];
+
+    const toastKeys = [
+        "toast.success.form.rubric_updated",
+        "toast.success.form.rubric_reset",
+        "toast.success.form.platform_language_updated",
+        "toast.errors.form.rubric_update_failed",
+        "toast.errors.form.rubric_reset_failed",
+        "toast.errors.form.platform_language_update_failed",
+        "toast.errors.form.rubric_min_words_range",
+        "toast.errors.form.rubric_max_words_range",
+        "toast.errors.form.rubric_min_gt_max",
+        "toast.errors.form.rubric_text_too_long",
+    ];
+
+    for (const locale of LOCALES) {
+        const commonBundle = require(path.join(i18nRoot, locale, "common.json"));
+        const toastBundle = require(path.join(i18nRoot, locale, "toast.json"));
+
+        for (const key of commonKeys) {
+            const val = readNested(commonBundle, key);
+            assert.equal(typeof val, "string", `${locale}/common.json missing ${key}`);
+            assert.ok(val.trim().length > 0, `${locale}/common.json empty ${key}`);
+        }
+        for (const key of toastKeys) {
+            const val = readNested(toastBundle, key);
+            assert.equal(typeof val, "string", `${locale}/toast.json missing ${key}`);
+            assert.ok(val.trim().length > 0, `${locale}/toast.json empty ${key}`);
+            assert.doesNotMatch(
+                val,
+                /\{[^}]+\}/,
+                `${locale}/toast.json key ${key} must be parameterless for FormMessage`
+            );
+        }
+    }
+});
