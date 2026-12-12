@@ -748,7 +748,7 @@ async def generate_multiple_choice(
     ),
     body: schemas.GenerateMultipleChoice = fastapi.Body(...),
 ) -> schemas.GeneratedMultipleChoice:
-    if not (body.user_input or body.text_data):
+    if not ((body.user_input and body.user_input.strip()) or (body.text_data and body.text_data.strip())):
         raise fastapi.HTTPException(
             status_code=400,
             detail="Invalid user_input and text_data.",
@@ -796,6 +796,7 @@ async def generate_text(
         status_code=200,
         content=gen_ai.generate_text(subject, rubric=rubric, language=language),
         media_type="text/plain",
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -813,7 +814,11 @@ async def generate_question(
     ),
     body: schemas.GenerateQuestion = fastapi.Body(...),
 ) -> schemas.GeneratedQuestion:
-    if not (body.user_input or body.question_theme or body.text_data):
+    if not (
+        (body.user_input and body.user_input.strip())
+        or body.question_theme
+        or (body.text_data and body.text_data.strip())
+    ):
         raise fastapi.HTTPException(
             status_code=400,
             detail="Invalid user_input and text_data.",

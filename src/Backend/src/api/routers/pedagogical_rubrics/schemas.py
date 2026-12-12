@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 import typing
 
 import pydantic
@@ -11,15 +12,26 @@ from api import models
 from api.domain.pedagogical_rubrics import PedagogicalRubricData, SupportedLanguage
 from api.helpers import prompt_safety
 
+_MAX_RAW_RUBRIC_FIELD_LENGTH = 4000
+_SINGLE_LINE_FIELDS: frozenset[str] = frozenset(
+    {"curriculum_reference", "age_range", "reading_stage"}
+)
 
-def _validate_clean_text(value: object) -> str:
+
+def _validate_clean_text(value: object, *, single_line: bool = False) -> str:
     if not isinstance(value, str):
         raise ValueError("Value must be a string.")
-    cleaned = prompt_safety._strip_control_and_invisible(value).strip()
+    if len(value) > _MAX_RAW_RUBRIC_FIELD_LENGTH:
+        raise ValueError("Field exceeds maximum allowed length.")
+    cleaned = prompt_safety.strip_control_and_invisible(value).strip()
+    if single_line:
+        cleaned = re.sub(r"[\r\n]+", " ", cleaned).strip()
     if not cleaned:
         raise ValueError("Field cannot be empty or whitespace-only.")
     if prompt_safety.contains_dangerous_markup(cleaned):
         raise ValueError("Field contains forbidden HTML or script markup.")
+    if prompt_safety.detect_prompt_injection(cleaned):
+        raise ValueError("Field contains forbidden prompt-override instructions.")
     return cleaned
 
 
@@ -71,8 +83,14 @@ class PedagogicalRubricUpsert(pydantic.BaseModel):
         pre=True,
     )
     @classmethod
-    def sanitize_text_fields(cls, value: object) -> str:
-        return _validate_clean_text(value)
+    def sanitize_text_fields(
+        cls,
+        value: object,
+        field: pydantic.fields.ModelField,
+    ) -> str:
+        return _validate_clean_text(
+            value, single_line=field.name in _SINGLE_LINE_FIELDS
+        )
 
     # Source: https://docs.pydantic.dev/1.10/usage/validators/#root-validators
     @pydantic.root_validator

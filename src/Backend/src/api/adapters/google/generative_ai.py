@@ -116,18 +116,30 @@ def _language_display(language: SupportedLanguage) -> str:
     )
 
 
+_VALID_RUBRIC_SECTIONS: frozenset[str] = frozenset(
+    {"words", "complex_words", "text", "question", "evaluation"}
+)
+
+
+def _single_line_rubric_value(value: str, *, max_length: int) -> str:
+    cleaned = prompt_safety.sanitize_rubric_text(value, max_length=max_length)
+    return re.sub(r"[\r\n]+", " ", cleaned).strip()
+
+
 def _build_pedagogical_rubric_xml(
     rubric: PedagogicalRubricData,
     *,
     section: str,
 ) -> str:
     """Serialize only task-relevant sanitized rubric fields inside XML delimiters."""
+    if section not in _VALID_RUBRIC_SECTIONS:
+        raise ValueError(f"Unsupported pedagogical rubric section: {section!r}")
     lines = [
-        f"grade: {prompt_safety.sanitize_rubric_text(rubric.grade.value, max_length=50)}",
-        f"language: {prompt_safety.sanitize_rubric_text(rubric.language.value, max_length=20)}",
-        f"curriculum_reference: {prompt_safety.sanitize_rubric_text(rubric.curriculum_reference, max_length=300)}",
-        f"age_range: {prompt_safety.sanitize_rubric_text(rubric.age_range, max_length=50)}",
-        f"reading_stage: {prompt_safety.sanitize_rubric_text(rubric.reading_stage, max_length=150)}",
+        f"grade: {_single_line_rubric_value(rubric.grade.value, max_length=50)}",
+        f"language: {_single_line_rubric_value(rubric.language.value, max_length=20)}",
+        f"curriculum_reference: {_single_line_rubric_value(rubric.curriculum_reference, max_length=300)}",
+        f"age_range: {_single_line_rubric_value(rubric.age_range, max_length=50)}",
+        f"reading_stage: {_single_line_rubric_value(rubric.reading_stage, max_length=150)}",
     ]
     if section == "words":
         lines.append(
@@ -612,7 +624,7 @@ class GenerativeAI(ports.GenAI):
                     f"Gere palavras ÚNICAS e DIFERENTES no idioma {lang_label}, aleatórias, "
                     "todas em minúsculas, separadas por espaço. "
                     "IMPORTANTE: Não repita palavras, cada palavra deve ser única. "
-                    "Modulate complexidade fonológica, extensão e ortografia conforme <pedagogical_rubric> "
+                    "Module a complexidade fonológica, extensão e ortografia conforme <pedagogical_rubric> "
                     "(quando fornecido); caso contrário, use palavras com pelo menos três sílabas, "
                     "estruturas silábicas canônicas e não canônicas, regularidades e irregularidades ortográficas. "
                     "Evite palavras correlacionadas entre si. "
@@ -1344,8 +1356,8 @@ class GenerativeAI(ports.GenAI):
         has_user_input: bool,
     ) -> str:
         query = (
-            "Gere uma única pergunta de interpretação de texto em português brasileiro "
-            "para avaliar a compreensão do usuário sobre o conteúdo fornecido."
+            "Gere uma única pergunta de interpretação de texto adequada ao nível escolar "
+            "indicado em <pedagogical_rubric> para avaliar a compreensão do estudante sobre o conteúdo fornecido."
         )
         if has_text_data and not has_user_input:
             query += (
@@ -1364,8 +1376,8 @@ class GenerativeAI(ports.GenAI):
     @staticmethod
     def _get_logical_situations_query() -> str:
         return (
-            "Gere uma questão desafiadora de raciocínio lógico em português brasileiro "
-            "relacionada ao tema em <topic_input>. A questão deve envolver situações do dia a dia "
+            "Gere uma questão de raciocínio lógico adequada ao nível escolar indicado em "
+            "<pedagogical_rubric> relacionada ao tema em <topic_input>. A questão deve envolver situações do dia a dia "
             "que exijam pensamento analítico e dedução lógica. "
             "Regras: seja objetiva e clara, evite ambiguidades e não inclua a resposta na pergunta."
         )
@@ -1373,7 +1385,8 @@ class GenerativeAI(ports.GenAI):
     @staticmethod
     def _get_short_explanation_query() -> str:
         return (
-            "Gere uma situação-problema desafiadora em português brasileiro baseada no tema em <topic_input>. "
+            "Gere uma situação-problema adequada ao nível escolar indicado em <pedagogical_rubric> "
+            "baseada no tema em <topic_input>. "
             "Requisitos: curta, clara e objetiva; exigir explicação concisa como resposta verbal; "
             "estimular o pensamento crítico; contextualizada para resposta natural."
         )
@@ -1381,8 +1394,8 @@ class GenerativeAI(ports.GenAI):
     @staticmethod
     def _get_themed_short_explanation_query() -> str:
         return (
-            "Gere uma situação-problema desafiadora em português brasileiro baseada no tema em "
-            "<topic_input> utilizando exclusivamente o conteúdo fornecido em <reference_material>. "
+            "Gere uma situação-problema adequada ao nível escolar indicado em <pedagogical_rubric> "
+            "baseada no tema em <topic_input> utilizando exclusivamente o conteúdo fornecido em <reference_material>. "
             "Requisitos: curta, clara e objetiva; exigir explicação concisa como resposta verbal; "
             "estimular o pensamento crítico; contextualizada para resposta natural."
         )

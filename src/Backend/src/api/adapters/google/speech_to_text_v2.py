@@ -18,13 +18,24 @@ from google.cloud.speech_v2.types import cloud_speech
 from google.oauth2 import service_account
 
 from api import ports
+from api.domain.pedagogical_rubrics import SupportedLanguage
 from api.helpers import util
 
 TOTAL_TIME = datetime.timedelta(seconds=61)
 _VALID_STT_REGION_RE = re.compile(r"^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 _VALID_STT_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$")
 _VALID_STT_MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_ALLOWED_STT_LANGUAGES: frozenset[str] = frozenset(
+    lang.value for lang in SupportedLanguage
+)
 _MAX_STT_RERUNS = 5
+
+
+def _validate_stt_language(language: str) -> str:
+    normalized = (language or "").strip()
+    if normalized not in _ALLOWED_STT_LANGUAGES:
+        raise ValueError(f"Unsupported Speech-to-Text language: {language!r}")
+    return normalized
 
 
 logger = logging.getLogger(__name__)
@@ -51,20 +62,26 @@ class SpeechToTextV2(ports.SpeechToText):
             self.credentials = service_account.Credentials.from_service_account_file(
                 creds_path
             )
+        normalized_project = (project_id or "").strip()
+        if not normalized_project or not _VALID_STT_PROJECT_RE.fullmatch(
+            normalized_project
+        ):
+            raise ValueError(f"Invalid Speech-to-Text project_id: {project_id!r}")
+        normalized_language = _validate_stt_language(language)
         # latest_long / latest_short recognizers live in locations/global, so the
         # async client must target the default global endpoint (speech.googleapis.com).
         self.region = "global"
         self.client = speech.SpeechAsyncClient(credentials=self.credentials)
         self.storage: ports.Storage = storage
-        self.language = language
-        self.project_id = project_id
+        self.language = normalized_language
+        self.project_id = normalized_project
         self.audio_tmp = "/tmp"
         self.recognizer_name = {
             "latest_long": self._get_recognizer(
-                self.credentials, language, model_type="latest_long"
+                self.credentials, normalized_language, model_type="latest_long"
             ),
             "latest_short": self._get_recognizer(
-                self.credentials, language, model_type="latest_short"
+                self.credentials, normalized_language, model_type="latest_short"
             ),
         }
 
@@ -348,11 +365,14 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
             self.client = speech.SpeechAsyncClient(
                 credentials=self.credentials, client_options=self.options
             )
+        normalized_language = _validate_stt_language(language)
         self.storage: ports.Storage = storage
-        self.language = language
+        self.language = normalized_language
         self.project_id = normalized_project
         self.audio_tmp = "/tmp"
-        self.recognizer_name = self._get_recognizer(self.credentials, language)
+        self.recognizer_name = self._get_recognizer(
+            self.credentials, normalized_language
+        )
 
     def _get_recognizer(
         self, credentials: service_account.Credentials | None, language: str

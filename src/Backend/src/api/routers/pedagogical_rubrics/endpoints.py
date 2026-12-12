@@ -14,6 +14,7 @@ from api.domain.pedagogical_rubrics import (
     get_default_rubric,
 )
 from api.helpers import auth
+from api.helpers import schemas as helper_schemas
 
 from . import schemas
 
@@ -43,10 +44,12 @@ async def get_settings(
 
 @router.put(
     "/settings",
-    dependencies=[fastapi.Security(auth.get_token, scopes=["admin"])],
     response_model=schemas.PlatformLanguageGet,
 )
 async def update_settings(
+    token_data: helper_schemas.TokenData = fastapi.Security(
+        auth.get_token, scopes=["admin"]
+    ),
     uow_builder: ports.UnitOfWorkBuilder = fastapi_injector.Injected(
         ports.UnitOfWorkBuilder
     ),
@@ -61,7 +64,11 @@ async def update_settings(
         await uow.commit()
     logger.info(
         "Updated platform default language.",
-        extra={"language": language.value, "action": "update_default_language"},
+        extra={
+            "language": language.value,
+            "action": "update_default_language",
+            "actor_session_id": token_data.sub.split(":")[0],
+        },
     )
     return schemas.PlatformLanguageGet(
         default_language=language,
@@ -115,10 +122,12 @@ async def get_rubric(
 
 @router.put(
     "/{grade}",
-    dependencies=[fastapi.Security(auth.get_token, scopes=["admin"])],
     response_model=schemas.PedagogicalRubricGet,
 )
 async def upsert_rubric(
+    token_data: helper_schemas.TokenData = fastapi.Security(
+        auth.get_token, scopes=["admin"]
+    ),
     uow_builder: ports.UnitOfWorkBuilder = fastapi_injector.Injected(
         ports.UnitOfWorkBuilder
     ),
@@ -150,6 +159,7 @@ async def upsert_rubric(
             "grade": grade.value,
             "language": body.language.value,
             "action": "upsert_rubric",
+            "actor_session_id": token_data.sub.split(":")[0],
         },
     )
     return schemas.PedagogicalRubricGet.from_domain(saved)
@@ -157,10 +167,12 @@ async def upsert_rubric(
 
 @router.delete(
     "/{grade}",
-    dependencies=[fastapi.Security(auth.get_token, scopes=["admin"])],
     response_model=schemas.PedagogicalRubricGet,
 )
 async def reset_rubric(
+    token_data: helper_schemas.TokenData = fastapi.Security(
+        auth.get_token, scopes=["admin"]
+    ),
     uow_builder: ports.UnitOfWorkBuilder = fastapi_injector.Injected(
         ports.UnitOfWorkBuilder
     ),
@@ -176,6 +188,7 @@ async def reset_rubric(
             "grade": grade.value,
             "language": language.value,
             "action": "reset_rubric",
+            "actor_session_id": token_data.sub.split(":")[0],
         },
     )
     return schemas.PedagogicalRubricGet.from_domain(get_default_rubric(grade, language))

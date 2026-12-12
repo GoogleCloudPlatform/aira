@@ -76,8 +76,16 @@ _LOCALIZED_FALLBACKS: dict[str, dict[str, str]] = {
 }
 
 
+_LOCALIZED_FALLBACKS_BY_LOWER: dict[str, dict[str, str]] = {
+    key.lower(): value for key, value in _LOCALIZED_FALLBACKS.items()
+}
+
+
 def _resolve_fallback(kind: str, language: str = "pt-BR") -> str:
-    bucket = _LOCALIZED_FALLBACKS.get(language) or _LOCALIZED_FALLBACKS["pt-BR"]
+    normalized = (language or "pt-BR").strip().lower()
+    bucket = (
+        _LOCALIZED_FALLBACKS_BY_LOWER.get(normalized) or _LOCALIZED_FALLBACKS["pt-BR"]
+    )
     return bucket[kind]
 
 
@@ -116,25 +124,20 @@ _HTML_TAG_RE = re.compile(r"<\s*/?\s*[a-zA-Z!][^>]*>?")
 _MARKDOWN_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _DANGEROUS_URI_SCHEME_RE = re.compile(
-    r"\b(?:javascript|vbscript|data\s*:\s*text/html)\s*:",
+    r"\b(?:javascript|vbscript)\s*:|"
+    r"\bdata\s*:\s*(?:text/html|text/javascript|image/svg\+xml|application/xhtml\+xml)\b",
     re.IGNORECASE,
 )
 _INLINE_EVENT_HANDLER_RE = re.compile(
-    r"\bon[a-z]{2,20}\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)",
+    r"\bon[a-z]{2,25}\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)",
     re.IGNORECASE,
 )
 
 # Active XSS / HTML markup detectors (checked on raw text before stripping).
 _DANGEROUS_MARKUP_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(
-        r"<\s*(?:script|img|svg|iframe|object|embed|style|link|meta|body|form|input|video|audio)\b",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"\bon(?:error|load|click|mouseover|mouseenter|focus|blur|submit|input|animationstart)\s*=",
-        re.IGNORECASE,
-    ),
-    re.compile(r"\b(?:javascript|vbscript)\s*:", re.IGNORECASE),
+    re.compile(r"<\s*/?\s*[a-zA-Z!]", re.IGNORECASE),
+    re.compile(r"\bon[a-z]{2,25}\s*=", re.IGNORECASE),
+    _DANGEROUS_URI_SCHEME_RE,
     re.compile(r"\bdocument\s*\.\s*(?:cookie|domain|write|location)\b", re.IGNORECASE),
     re.compile(r"\bfetch\s*\(\s*['\"`]", re.IGNORECASE),
 )
@@ -187,16 +190,33 @@ _PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"<\s*/?\s*(?:student_response|question_text|reference_material|reference_text|"
         r"topic_input|blocked_questions|blocked_words|previous_feedback|feedback_item|"
-        r"exam_metrics|document_text|pedagogical_rubric|system|assistant|"
-        r"instructions?|prompt)\b",
+        r"exam_metrics|document_text|pedagogical_rubric|subject|response_status|"
+        r"requested_count|system|assistant|user|model|developer|instructions?|prompt)\b",
         re.IGNORECASE,
     ),
 )
 
+_INVISIBLE_FILLERS: frozenset[str] = frozenset(
+    {"\u115f", "\u1160", "\u180e", "\u2800", "\u3164", "\uffa0"}
+)
 
-def _strip_control_and_invisible(text: str) -> str:
+
+def strip_control_and_invisible(text: str) -> str:
+    """NFKC-normalize text and strip control, format/bidi/tag, and invisible chars."""
     normalized = unicodedata.normalize("NFKC", text)
-    return _CONTROL_AND_INVISIBLE_RE.sub("", normalized)
+    cleaned = _CONTROL_AND_INVISIBLE_RE.sub("", normalized)
+    return "".join(
+        ch
+        for ch in cleaned
+        if ch in {"\n", "\r", "\t"}
+        or (
+            ch not in _INVISIBLE_FILLERS
+            and unicodedata.category(ch) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}
+        )
+    )
+
+
+_strip_control_and_invisible = strip_control_and_invisible
 
 
 def normalize_text_data(value: str | list[str] | None) -> str:
@@ -240,8 +260,12 @@ def contains_dangerous_markup(value: typing.Any) -> bool:
     """Return True if raw text contains active HTML/XSS tags, handlers, or schemes."""
     if not isinstance(value, str) or not value:
         return False
-    cleaned = _strip_control_and_invisible(value)
-    return any(pattern.search(cleaned) for pattern in _DANGEROUS_MARKUP_PATTERNS)
+    cleaned = strip_control_and_invisible(value)
+    compact = re.sub(r"[\t\r\n]+", "", cleaned)
+    return any(
+        pattern.search(cleaned) or pattern.search(compact)
+        for pattern in _DANGEROUS_MARKUP_PATTERNS
+    )
 
 
 def detect_prompt_injection(value: typing.Any) -> bool:
