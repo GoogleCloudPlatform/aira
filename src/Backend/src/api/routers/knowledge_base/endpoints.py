@@ -343,11 +343,39 @@ async def process_message(
     processor: dependencies.KBProcessorService = fastapi_injector.Injected(
         dependencies.KBProcessorService
     ),
+    ref_processor: dependencies.ReferenceMaterialProcessorService = (
+        fastapi_injector.Injected(dependencies.ReferenceMaterialProcessorService)
+    ),
 ) -> fastapi.Response:
     try:
         data = base64.b64decode(body.message.data).decode("utf-8")
         payload = json.loads(data)
-        file_id_str = payload.get("file_id")
+    except Exception as e:
+        logger.error("Failed to parse Pub/Sub payload (%s)", type(e).__name__)
+        return fastapi.Response(status_code=200)
+
+    if isinstance(payload, dict) and payload.get("job_type") == "reference_material":
+        raw_material_id = payload.get("material_id")
+        try:
+            material_id = uuid.UUID(str(raw_material_id))
+        except (ValueError, TypeError):
+            logger.error("Invalid material_id in reference_material Pub/Sub payload")
+            return fastapi.Response(status_code=200)
+        # Cloud Run request-based CPU allocation throttles after response returns:
+        # await extraction directly before returning 200 so Pub/Sub retries transient errors.
+        try:
+            await ref_processor.process_material(material_id)
+        except Exception as exc:
+            logger.error(
+                "Transient error processing reference material %s (%s)",
+                material_id,
+                type(exc).__name__,
+            )
+            return fastapi.Response(status_code=500)
+        return fastapi.Response(status_code=200)
+
+    try:
+        file_id_str = payload.get("file_id") if isinstance(payload, dict) else None
         if not file_id_str:
             logger.error("Missing file_id in Pub/Sub payload")
             return fastapi.Response(status_code=200)

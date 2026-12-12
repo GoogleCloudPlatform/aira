@@ -70,6 +70,10 @@ def create_app(container: injector.Injector) -> fastapi.FastAPI:
     app.include_router(
         routers.pedagogical_rubrics_router, prefix="/api/v1/pedagogical-rubrics"
     )
+    app.include_router(
+        routers.reference_materials_router,
+        prefix="/api/v1/admin/reference-materials",
+    )
 
 
     app.add_exception_handler(

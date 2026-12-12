@@ -17,6 +17,7 @@ from .tutorials.endpoints import router as tutorials_router
 from .users.endpoints import router as users_router
 from .knowledge_base.endpoints import router as knowledge_base_router
 from .pedagogical_rubrics.endpoints import router as pedagogical_rubrics_router
+from .reference_materials.endpoints import router as reference_materials_router
 
 __all__ = (
     "auth_router",
@@ -33,6 +34,7 @@ __all__ = (
     "tutorials_router",
     "knowledge_base_router",
     "pedagogical_rubrics_router",
+    "reference_materials_router",
     "PubsubRequest",
     "PubsubMessage",
 )

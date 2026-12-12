@@ -31,6 +31,9 @@ from .adapters.sqlalchemy import (
 from .helpers import auth, schemas, session_manager
 from .typings import SessionFactory, Settings
 from .domain.service.knowledge_base_processor import KBProcessorService
+from .domain.service.reference_material_processor import (
+    ReferenceMaterialProcessorService,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -251,6 +254,27 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
             settings=settings,
             storage_factory=storage_factory,
             gen_ai=gen_ai,
+            get_platform_language=get_platform_language,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_reference_material_processor_service(
+        self,
+        uow_builder: ports.UnitOfWorkBuilder,
+        settings: Settings,
+        storage_factory: ports.StorageFactory,
+        gen_ai: ports.GenAI,
+        publisher: ports.MessagePublisher,
+        get_platform_language: ports.GetPlatformLanguage,
+    ) -> ReferenceMaterialProcessorService:
+        """Provides the hybrid Reference Material extraction service."""
+        return ReferenceMaterialProcessorService(
+            uow_builder=uow_builder,
+            settings=settings,
+            storage_factory=storage_factory,
+            gen_ai=gen_ai,
+            publisher=publisher,
             get_platform_language=get_platform_language,
         )
 
