@@ -5,6 +5,7 @@ Module containing all endpoints related to exam services
 # pylint: disable=unused-argument,redefined-outer-name
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 import uuid
@@ -69,6 +70,7 @@ async def list_resources(
     response_model=schemas.AvailableExamGrades,
 )
 async def list_available_grades(
+    response: fastapi.Response,
     list_available_exam_grades: ports.ListAvailableExamGrades = (
         fastapi_injector.Injected(ports.ListAvailableExamGrades)
     ),
@@ -76,6 +78,7 @@ async def list_available_grades(
     """
     List canonical grades that currently have at least one associated class.
     """
+    response.headers["Cache-Control"] = "no-store"
     grades = await list_available_exam_grades()
     return schemas.AvailableExamGrades(items=grades)
 
@@ -321,8 +324,13 @@ async def create(
         if not await uow.group_repository.has_groups_for_grade(body.grade):
             raise errors.GradeWithoutGroups()
         question_list = []
+        speech = (
+            dependencies.get_speech_to_text("v1", settings, storage)
+            if body.questions
+            else None
+        )
         for question in body.questions:
-            speech = dependencies.get_speech_to_text("v1", settings, storage)
+            assert speech is not None
             phrase_id = await crud.build_question_phrase(question, speech)
             question_list.append(
                 models.Question(
@@ -384,15 +392,31 @@ async def update_exam(
         if body.grade is not None and body.grade != exam.grade:
             if not await uow.group_repository.has_groups_for_grade(body.grade):
                 raise errors.GradeWithoutGroups()
-        body_data = body.dict(exclude_unset=True, exclude_none=True)
-        body_data.pop("questions", None)
-        if body.questions is not None:
+        effective_start = body.start_date or exam.start_date
+        effective_end = body.end_date or exam.end_date
+        start_utc = (
+            effective_start.replace(tzinfo=datetime.UTC)
+            if effective_start.tzinfo is None
+            else effective_start.astimezone(datetime.UTC)
+        )
+        end_utc = (
+            effective_end.replace(tzinfo=datetime.UTC)
+            if effective_end.tzinfo is None
+            else effective_end.astimezone(datetime.UTC)
+        )
+        if start_utc > end_utc:
+            raise errors.StartDateError()
+        if body.questions is not None and (exam.questions or body.questions):
             speech = dependencies.get_speech_to_text("v1", settings, storage)
             for q in exam.questions:
                 try:
                     await speech.delete_phrase_set(q.phrase_id)
                 except Exception as e:
-                    logger.warning(f"Failed to delete phrase set {q.phrase_id}: {e}")
+                    logger.warning(
+                        "Failed to delete phrase set %s (%s)",
+                        q.phrase_id,
+                        type(e).__name__,
+                    )
             exam.questions.clear()
             for question in body.questions:
                 phrase_id = await crud.build_question_phrase(question, speech)
@@ -408,8 +432,14 @@ async def update_exam(
                         theme=question.theme,
                     )
                 )
-        for k, v in body_data.items():
-            setattr(exam, k, v)
+        if body.name is not None:
+            exam.name = body.name
+        if body.grade is not None:
+            exam.grade = body.grade
+        if body.start_date is not None:
+            exam.start_date = body.start_date
+        if body.end_date is not None:
+            exam.end_date = body.end_date
         await uow.commit()
 
     return schemas.ExamGet.from_orm(exam)

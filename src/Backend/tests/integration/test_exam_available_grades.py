@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from api import dependencies, models
 from api.adapters.memory import group as memory_group
 from api.adapters.memory import unit_of_work as memory_uow
+from api.helpers import util
 from api.typings import SessionFactory
 from httpx import AsyncClient
 from passlib import context
@@ -311,6 +312,7 @@ async def test_available_grades_returns_empty_when_no_groups_exist(
 
     resp = await client.get("/api/v1/exams/available-grades")
     assert resp.status_code == 200
+    assert resp.headers.get("cache-control") == "no-store"
     assert resp.json() == {"items": []}
 
 
@@ -524,5 +526,87 @@ async def test_memory_group_repository_has_groups_for_grade() -> None:
             await uow.group_repository.has_groups_for_grade(models.Grades.FIRST_FUND)
             is False
         )
+
+
+@pytest.mark.asyncio
+async def test_exam_create_and_patch_date_and_input_limits_hardening(
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifies TZ-aware date bounds, PATCH date checks, schema caps, and recursion."""
+    await _clear_all_groups(session_factory)
+    try:
+        fake_speech = _FakeSpeechV1()
+        monkeypatch.setattr(
+            dependencies,
+            "get_speech_to_text",
+            lambda *_args, **_kwargs: fake_speech,
+        )
+        await _create_group_for_series_name(
+            session_factory, models.Grades.FIRST_FUND.value
+        )
+
+        # 1. POST rejects TZ-inverted dates (09:00-03:00 == 12:00Z > 10:00Z)
+        tz_inverted = _sample_exam_payload(grade=models.Grades.FIRST_FUND.value)
+        tz_inverted["start_date"] = "2030-05-01T09:00:00-03:00"
+        tz_inverted["end_date"] = "2030-05-01T10:00:00Z"
+        r_tz = await client.post("/api/v1/exams", json=tz_inverted)
+        assert r_tz.status_code == 400
+        assert r_tz.json()["code"] == "start_date_error"
+
+        # 2. POST missing start_date returns 422 (never 500 KeyError)
+        missing_date = _sample_exam_payload(grade=models.Grades.FIRST_FUND.value)
+        del missing_date["start_date"]
+        r_missing = await client.post("/api/v1/exams", json=missing_date)
+        assert r_missing.status_code == 422
+
+        # 3. POST enforces name max_length=50 and order <= 32767
+        overlong_name = _sample_exam_payload(
+            grade=models.Grades.FIRST_FUND.value,
+            name="X" * 51,
+        )
+        r_overlong = await client.post("/api/v1/exams", json=overlong_name)
+        assert r_overlong.status_code == 422
+
+        bad_order = _sample_exam_payload(
+            grade=models.Grades.FIRST_FUND.value,
+            questions=[_sample_question_payload(order=40000)],
+        )
+        assert (await client.post("/api/v1/exams", json=bad_order)).status_code == 422
+
+        # 4. PATCH rejects partial and full inverted dates BEFORE calling STT
+        r_create = await client.post(
+            "/api/v1/exams",
+            json=_sample_exam_payload(
+                grade=models.Grades.FIRST_FUND.value,
+                start_offset_days=2,
+                end_offset_days=5,
+            ),
+        )
+        assert r_create.status_code == 200
+        exam_id = r_create.json()["id"]
+
+        def _fail_stt(*_args: typing.Any, **_kwargs: typing.Any) -> typing.Any:
+            raise AssertionError("STT must not be called when PATCH dates are invalid")
+
+        monkeypatch.setattr(dependencies, "get_speech_to_text", _fail_stt)
+        now = datetime.datetime.now(tz=datetime.UTC)
+        r_partial_inverted = await client.patch(
+            f"/api/v1/exams/{exam_id}",
+            json={
+                "start_date": (now + datetime.timedelta(days=10)).isoformat(),
+                "questions": [_sample_question_payload(name="Q2")],
+            },
+        )
+        assert r_partial_inverted.status_code == 400
+        assert r_partial_inverted.json()["code"] == "start_date_error"
+
+        # 5. words_recursion splits 100+ char delimiter-free tokens safely
+        chunks = util.words_recursion("a" * 250)
+        assert "".join(chunks) == "a" * 250
+        assert all(len(c) <= 100 for c in chunks)
+    finally:
+        await _clear_all_groups(session_factory)
 
 

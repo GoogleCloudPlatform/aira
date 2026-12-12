@@ -1,13 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useWatch } from "react-hook-form";
 import { z } from "zod";
 import { ptBR, enUS, es } from "date-fns/locale";
-import axios from "axios";
 import { TFormCreateProps } from "@/interfaces/component";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createExam, getAvailableExamGrades } from "@/services/exam";
+import { createExam, getAvailableExamGrades, isGradeWithoutGroupsError } from "@/services/exam";
 import { getFormattedDate } from "@/utils";
 
 import QuestionPreview from "@/components/question-preview/QuestionsPreview";
@@ -52,6 +51,7 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
         queryKey: ['exam-available-grades'],
         queryFn: getAvailableExamGrades,
         refetchOnMount: 'always',
+        refetchOnWindowFocus: false,
         retry: 1,
     });
 
@@ -65,23 +65,32 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
     const isGradeSelectionBlocked =
         isLoadingGrades || isGradesError || hasNoAvailableGrades;
 
+    useEffect(() => {
+        if (!isGradesSuccess || isFetchingGrades) return;
+        const selected = form.getValues('grade');
+        if (selected && !rawAvailableGrades.includes(selected)) {
+            form.setValue('grade', '', { shouldValidate: true });
+            setGradeChangedWarning(false);
+        }
+    }, [form, isFetchingGrades, isGradesSuccess, rawAvailableGrades]);
+
     const { errors } = form.formState
 
     const questions: IQuestion[] = useWatch({ control: form.control, name: 'questions' }) ?? [];
 
     const onSubmit = async (values: z.infer<typeof SchemaCreateExam>) => {
+        if (isGradeSelectionBlocked) return;
         setLoading(true)
         try {
             await createExam(values);
             resetForm()
             setOpen(false)
+            queryClient.invalidateQueries({ queryKey: ['exams'] });
         } catch (error) {
-            if (
-                axios.isAxiosError(error) &&
-                error.response?.data?.code === 'grade_without_groups'
-            ) {
+            if (isGradeWithoutGroupsError(error)) {
                 toast.error(t('toast.errors.form.grade_without_groups'));
                 form.setValue('grade', '', { shouldValidate: true });
+                setGradeChangedWarning(false);
                 queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
             } else {
                 toast.error(t('toast.errors.form.create_exam'));
@@ -89,7 +98,6 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
         } finally {
             setLoading(false)
         }
-        queryClient.invalidateQueries({ queryKey: ['exams'] });
     }
 
     const handleCancel = ()=>{

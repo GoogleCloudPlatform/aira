@@ -89,9 +89,11 @@ class ListAvailableExamGrades(ports.ListAvailableExamGrades):
 
     async def __call__(self) -> list[models.Grades]:
         # Source: https://docs.sqlalchemy.org/en/20/core/selectable.html#sqlalchemy.sql.expression.Select.distinct
+        canonical_values = [grade.value for grade in models.Grades]
         stmt = (
             sa.select(models.Series.name)
             .join(models.Group, models.Group.series_id == models.Series.id)
+            .where(models.Series.name.in_(canonical_values))
             .distinct()
         )
         async with self._session_factory() as session:

@@ -17,13 +17,15 @@ class Question(pydantic.BaseModel):
     Base schema for questions.
     """
 
-    name: str
-    data: str
-    formatted_data: str
+    name: str = pydantic.Field(..., min_length=1, max_length=50)
+    data: str = pydantic.Field(..., max_length=20000)
+    formatted_data: str = pydantic.Field(..., max_length=20000)
     type: models.QuestionType
     theme: models.QuestionTheme | None = None
-    order: int
-    answers: list[dict[str, typing.Any]] | None = None
+    order: int = pydantic.Field(..., ge=0, le=32767)
+    answers: list[dict[str, typing.Any]] | None = pydantic.Field(
+        default=None, max_items=20
+    )
 
     class Config:
         """
@@ -136,24 +138,38 @@ class ExamWithQuestionsDataGet(Exam):
     updated_at: datetime.datetime
 
 
+def _as_utc(value: datetime.datetime) -> datetime.datetime:
+    return (
+        value.replace(tzinfo=datetime.UTC)
+        if value.tzinfo is None
+        else value.astimezone(datetime.UTC)
+    )
+
+
 class ExamCreate(pydantic.BaseModel):
     """
     Schema related to the creation of exams.
     """
 
-    name: str
-    questions: list[Question]
+    name: str = pydantic.Field(..., min_length=1, max_length=50)
+    questions: list[Question] = pydantic.Field(..., max_items=50)
     grade: models.Grades
     start_date: datetime.datetime
     end_date: datetime.datetime
 
-    @pydantic.root_validator(pre=True)
+    @pydantic.root_validator
     @classmethod
     def validate_dates(cls, values: dict[str, typing.Any]) -> dict[str, typing.Any]:
         """
         Validate if the start date is before the end date.
         """
-        if values["start_date"] > values["end_date"]:
+        start = values.get("start_date")
+        end = values.get("end_date")
+        if (
+            isinstance(start, datetime.datetime)
+            and isinstance(end, datetime.datetime)
+            and _as_utc(start) > _as_utc(end)
+        ):
             raise errors.StartDateError()
         return values
 
@@ -193,8 +209,8 @@ class ExamPatch(pydantic.BaseModel):
     Schema related to exam patch.
     """
 
-    name: str | None = None
-    questions: list[Question] | None = None
+    name: str | None = pydantic.Field(default=None, min_length=1, max_length=50)
+    questions: list[Question] | None = pydantic.Field(default=None, max_items=50)
     grade: models.Grades | None = None
     start_date: datetime.datetime | None = None
     end_date: datetime.datetime | None = None

@@ -83,10 +83,12 @@ def words_recursion(phrase: str) -> list[str]:
     Recursion to split the phrases
     """
     phrase = phrase.strip()
-    if len(phrase) < 100:
-        return [phrase]
+    if len(phrase) <= 100:
+        return [phrase] if phrase else []
     phrase_calc = phrase[:100]
     delimiter = (", " if ", " in phrase_calc else ",") if "," in phrase_calc else " "
+    if delimiter not in phrase_calc:
+        return [phrase_calc, *words_recursion(phrase[len(phrase_calc) :])]
     phrase_1 = phrase_calc.rsplit(delimiter, 1)[0]
     phrase_list = [phrase_1, phrase[len(phrase_1) + len(delimiter) :]]
     result = []

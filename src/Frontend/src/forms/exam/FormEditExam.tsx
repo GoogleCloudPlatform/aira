@@ -3,7 +3,6 @@ import { useWatch } from "react-hook-form";
 import { useTranslations } from "next-intl";
 import { z } from "zod";
 import { enUS, es, ptBR } from "date-fns/locale";
-import axios from "axios";
 import { TFormEditProps } from "@/interfaces/component";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -20,7 +19,7 @@ import { useParams } from "next/navigation";
 import { IExamResponse } from "@/interfaces/exam";
 import { SchemaEditExamDefaultValues } from "./schema";
 import { isEmpty } from "lodash";
-import { getAvailableExamGrades, updateExamById } from "@/services/exam";
+import { getAvailableExamGrades, isGradeWithoutGroupsError, updateExamById } from "@/services/exam";
 import { IQuestion } from "@/interfaces/question";
 import { TimePicker } from "@/components/ui/time-picker";
 import SkeletonSheet from "@/components/skeletons/SkeletonSheet";
@@ -71,6 +70,7 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
         queryKey: ['exam-available-grades'],
         queryFn: getAvailableExamGrades,
         refetchOnMount: 'always',
+        refetchOnWindowFocus: false,
         retry: 1,
         enabled: !preview && isEditable,
     });
@@ -105,6 +105,7 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
     }, [data]);
 
     const watchQuestions: IQuestion[] = useWatch({ control: form.control, name: 'questions' }) ?? [];
+    const watchedGrade: string = useWatch({ control: form.control, name: 'grade' }) ?? '';
     const { errors } = form.formState
 
     const onSubmit = async (values: z.infer<typeof formData.schema>) => {
@@ -113,13 +114,12 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
             await updateExamById(data.id, values);
             resetForm()
             setOpen(false)
+            queryClient.invalidateQueries({ queryKey: ['exams'] });
         } catch (error) {
-            if (
-                axios.isAxiosError(error) &&
-                error.response?.data?.code === 'grade_without_groups'
-            ) {
+            if (isGradeWithoutGroupsError(error)) {
                 toast.error(t('toast.errors.form.grade_without_groups'));
                 form.setValue('grade', data?.grade || '', { shouldValidate: true });
+                setGradeChangedWarning(false);
                 queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
             } else {
                 toast.error(t('toast.errors.form.edit_exam'));
@@ -127,7 +127,6 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
         } finally {
             setLoading(false)
         }
-        queryClient.invalidateQueries({ queryKey: ['exams'] });
     }
 
     const handleSelectDay = (day: Date | undefined, onChange:any) => {
@@ -373,7 +372,12 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
                                 type="submit"
                                 variant={"secondary"}
                                 className="w-full"
-                                disabled={loading || preview || !isEditable}
+                                disabled={
+                                    loading ||
+                                    preview ||
+                                    !isEditable ||
+                                    (isGradesError && watchedGrade !== currentExamGrade)
+                                }
                             >
                                 { !loading ?  t('form.exam.edit.confirm') : <Loading style="horizontal" text={true} size={16}/>}
                             </Button>

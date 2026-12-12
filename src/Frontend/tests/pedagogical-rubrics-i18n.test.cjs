@@ -258,6 +258,10 @@ test("available exam grades endpoint, service, forms, group invalidations, and 3
         "utf8"
     );
     assert.match(examServiceSource, /export async function getAvailableExamGrades\b/);
+    assert.match(examServiceSource, /export function isGradeWithoutGroupsError\b/);
+    assert.match(examServiceSource, /CANONICAL_GRADES\.has\(/);
+    assert.match(examServiceSource, /if \(!response\?\.data\)/);
+    assert.match(examServiceSource, /encodeURIComponent\(id\)/);
     assert.match(examServiceSource, /Array\.isArray\(/);
     assert.match(examServiceSource, /grade_without_groups/);
     assert.doesNotMatch(
@@ -276,6 +280,8 @@ test("available exam grades endpoint, service, forms, group invalidations, and 3
     assert.doesNotMatch(createExamSource, /ENUM_GRADE_OPTIONS/);
     assert.match(createExamSource, /['"]exam-available-grades['"]/);
     assert.match(createExamSource, /getAvailableExamGrades/);
+    assert.match(createExamSource, /isGradeWithoutGroupsError/);
+    assert.match(createExamSource, /refetchOnWindowFocus:\s*false/);
     assert.match(createExamSource, /grade_without_groups/);
     assert.match(createExamSource, /setValue\(\s*['"]grade['"]/);
 
@@ -286,6 +292,8 @@ test("available exam grades endpoint, service, forms, group invalidations, and 3
     assert.doesNotMatch(editExamSource, /ENUM_GRADE_OPTIONS/);
     assert.match(editExamSource, /['"]exam-available-grades['"]/);
     assert.match(editExamSource, /getAvailableExamGrades/);
+    assert.match(editExamSource, /isGradeWithoutGroupsError/);
+    assert.match(editExamSource, /refetchOnWindowFocus:\s*false/);
     assert.match(editExamSource, /enabled:\s*!preview\s*&&\s*isEditable/);
     assert.match(editExamSource, /grade_without_groups/);
     assert.match(editExamSource, /setValue\(\s*['"]grade['"]/);

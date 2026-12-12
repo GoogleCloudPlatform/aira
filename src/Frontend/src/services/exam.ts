@@ -2,6 +2,7 @@ import axios from "axios";
 import Alert from "@/classes/Alert";
 import { ALERT_ERROR, ALERT_SUCCESS } from "@/constants/alerts";
 import { ENDPOINT_EXAMS, ENDPOINT_EXAMS_AVAILABLE_GRADES, ENDPOINT_QUESTIONS, ENDPOINT_USERS } from "@/constants/endpoints";
+import { ENUM_GRADE } from "@/constants/enums";
 import { IExam, IExamResponse, IExamsResponse } from "@/interfaces/exam";
 import { api } from "@/api/api";
 import { getURL } from "@/utils";
@@ -54,24 +55,40 @@ export async function getExamById(id : string, ) : Promise<IExamResponse> {
     });
 }
 
+const CANONICAL_GRADES = new Set<string>(ENUM_GRADE);
+
+export function isGradeWithoutGroupsError(error: unknown): boolean {
+    return (
+        axios.isAxiosError(error) &&
+        error.response?.data?.code === 'grade_without_groups'
+    );
+}
+
 export async function getAvailableExamGrades(): Promise<string[]> {
     const response = await api.get<{ items?: unknown }>(ENDPOINT_EXAMS_AVAILABLE_GRADES);
     if (!response || !Array.isArray(response.data?.items)) {
         throw new Error("Invalid available grades response");
     }
-    return response.data.items.filter((item): item is string => typeof item === "string");
+    const seen = new Set<string>();
+    return response.data.items.filter((item): item is string => {
+        if (typeof item !== "string" || !CANONICAL_GRADES.has(item) || seen.has(item)) {
+            return false;
+        }
+        seen.add(item);
+        return true;
+    });
 }
 
 export async function createExam(data : any) : Promise<IExamResponse> {
     try {
         const response = await api.post(ENDPOINT_EXAMS, data);
+        if (!response?.data) {
+            throw new Error("Empty exam response");
+        }
         AlertInstance.alert(ALERT_SUCCESS, 'toast.success.form.exam_created');
         return response.data;
     } catch (error: unknown) {
-        const isGradeWithoutGroups =
-            axios.isAxiosError(error) &&
-            error.response?.data?.code === 'grade_without_groups';
-        if (!isGradeWithoutGroups) {
+        if (!isGradeWithoutGroupsError(error)) {
             AlertInstance.alert(ALERT_ERROR, 'error_api');
         }
         if (process.env.NODE_ENV === 'development') console.error('API ERROR: ' + error);
@@ -81,15 +98,15 @@ export async function createExam(data : any) : Promise<IExamResponse> {
 
 export async function updateExamById(id : string, data : any) : Promise<IExam> {
     try {
-        const url = `${ENDPOINT_EXAMS}/${id}`;
+        const url = `${ENDPOINT_EXAMS}/${encodeURIComponent(id)}`;
         const response = await api.patch(url, data);
+        if (!response?.data) {
+            throw new Error("Empty exam response");
+        }
         AlertInstance.alert(ALERT_SUCCESS, 'toast.success.form.exam_updated');
         return response.data;
     } catch (error: unknown) {
-        const isGradeWithoutGroups =
-            axios.isAxiosError(error) &&
-            error.response?.data?.code === 'grade_without_groups';
-        if (!isGradeWithoutGroups) {
+        if (!isGradeWithoutGroupsError(error)) {
             AlertInstance.alert(ALERT_ERROR, 'error_api');
         }
         if (process.env.NODE_ENV === 'development') console.error('API ERROR: ' + error);
