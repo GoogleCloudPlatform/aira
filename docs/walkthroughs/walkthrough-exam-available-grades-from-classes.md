@@ -68,3 +68,19 @@ Each slice followed **RED → GREEN → VERIFY → COMMIT** with isolated atomic
 - **Frontend Lint (`pnpm lint`):** **`0` errors** (only 2 pre-existing `react-hooks/exhaustive-deps` warnings in untouched `Menu.tsx` / `MicrophoneTester.tsx`).
 - **Frontend Type-Check (`pnpm exec tsc --noEmit`):** **`0` errors**.
 - **Frontend Production Build (`pnpm build`):** **`exit 0`**, all App Router pages compiled cleanly.
+
+---
+
+## 5. Post-Implementation Code Review & Security Hardening
+
+A dual five-axis code review (`code-review-and-quality`) and STRIDE/OWASP audit (`security-and-hardening`) over `main..HEAD` identified input-limit, date-validation, cache-behavior, and error-path hardening gaps resolved in a focused **+79 net production lines** (`125 insertions(+), 46 deletions(-)`) follow-up commit:
+
+- **Backend hardening (`adapters/sqlalchemy/exam.py`, `helpers/util.py`, `routers/exams/{schemas,endpoints}.py`, `tests/integration/test_exam_available_grades.py`):**
+  - Pushed the 12-value canonical `models.Grades` filter into SQL (`Series.name.in_(...)`) in `ListAvailableExamGrades` and added `Cache-Control: no-store` on `GET /api/v1/exams/available-grades`.
+  - Added UTC-normalized `start_date <= end_date` enforcement on `PATCH /api/v1/exams/{exam_id}` strictly before Cloud STT client/phrase-set calls, and converted `ExamCreate.validate_dates` from fragile `pre=True` string comparison to `pre=False` UTC-normalized `datetime` validation (preventing timezone bypasses and `500` `KeyError` on missing dates).
+  - Enforced Pydantic v1 input bounds matching DB column limits (`name` `1–50`, `questions` `<= 50`, `data`/`formatted_data` `<= 20000`, `order` `0–32767`, `answers` `<= 20`), replaced dynamic `setattr` with explicit field updates on `PATCH`, hoisted `get_speech_to_text` outside the `POST` question loop, gated empty-to-empty `PATCH` STT init, logged `type(e).__name__` instead of raw GCP exception strings, and fixed `util.words_recursion` `RecursionError` DoS on delimiter-free `>=100`-char segments.
+- **Frontend hardening (`services/exam.ts`, `forms/exam/{FormCreateExam,FormEditExam}.tsx`, `tests/pedagogical-rubrics-i18n.test.cjs`):**
+  - Enforced canonical `ENUM_GRADE` allowlist + deduplication in `getAvailableExamGrades()` (preventing `""` Radix Select runtime crashes or untrusted strings reaching AI generators), guarded `if (!response?.data)` before emitting success toasts in `createExam`/`updateExamById` (closing the `api.ts` `404 → undefined` false-success-toast bug), URL-encoded `id` in `updateExamById`, and extracted shared `isGradeWithoutGroupsError(error)`.
+  - Added `refetchOnWindowFocus: false` on both `['exam-available-grades']` queries, stale-selection cleanup `useEffect` + `isGradeSelectionBlocked` submit guard in `FormCreateExam`, `isGradesError && watchedGrade !== currentExamGrade` submit guard in `FormEditExam`, cleared `gradeChangedWarning` on `422` rollback, and moved `invalidateQueries({ queryKey: ['exams'] })` inside `try`.
+- **Tracked Follow-Up (Deferred Outside ~100-Line Budget):** Pre-existing `POST`/`PATCH /api/v1/exams` handlers still hold an open `UnitOfWork` across external Cloud STT v1 phrase-set RPCs (and delete old phrase sets before `uow.commit()` on `PATCH`); refactoring the STT transaction boundary with compensating cleanup can be tackled in a dedicated follow-up.
+- **Verification:** Backend `24 passed` (`test_exam_available_grades.py` + `test_pedagogical_rubrics_and_calibration.py`), `ruff` & strict `mypy` `0` errors; Frontend `pnpm test` (`10/10`), `pnpm lint` (`0` errors), `pnpm exec tsc --noEmit` (`0` errors), `pnpm build` (`exit 0`).
