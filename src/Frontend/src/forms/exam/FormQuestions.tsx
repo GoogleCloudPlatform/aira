@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useWatch } from 'react-hook-form'
 import { FormControl, FormField, FormItem, FormLabel } from '@/components/ui/form'
-import { QuestionTheme, QuestionType } from '@/constants/enums'
+import { QuestionType } from '@/constants/enums'
 import { useTranslations } from 'next-intl'
 import { IQuestionEditor } from '@/interfaces/question'
 import { Button } from '@/components/ui/button'
@@ -27,8 +27,19 @@ const FormQuestions: React.FC<IFormQuestions> = ({ isEditable = true, preview = 
     const questions: IQuestionEditor[] = useWatch({ control: form.control, name: 'questions' }) ?? []
     const hasGrade = Boolean(selectedGrade && selectedGrade.trim().length > 0)
     
-    const industryAreasQuestions = questions.filter((question: IQuestionEditor) => question.type === QuestionType.IndustryAreas)
-    const lastTheme = industryAreasQuestions.length > 0 ? industryAreasQuestions[industryAreasQuestions.length - 1].theme : QuestionTheme.MonicaAguaBoa
+    const readyIndustryAreasQuestions = questions.filter(
+        (question: IQuestionEditor) =>
+            question.type === QuestionType.IndustryAreas &&
+            Boolean(question.reference_material_id) &&
+            question.reference_material?.status === 'ready' &&
+            !question.reference_material?.archived_at
+    );
+    const lastReadyQuestion =
+        readyIndustryAreasQuestions.length > 0
+            ? readyIndustryAreasQuestions[readyIndustryAreasQuestions.length - 1]
+            : null;
+    const lastReferenceMaterialId = lastReadyQuestion?.reference_material_id ?? null;
+    const lastReferenceMaterial = lastReadyQuestion?.reference_material ?? null;
 
     useEffect(() => {
         if (type === 'proficiency' && questions.length > 0) {   
@@ -48,7 +59,11 @@ const FormQuestions: React.FC<IFormQuestions> = ({ isEditable = true, preview = 
                     order,
                     name: type,
                     type: type,
-                    theme: type === QuestionType.IndustryAreas ? lastTheme ? lastTheme : QuestionTheme.MonicaAguaBoa : null,
+                    theme: null,
+                    reference_material_id:
+                        type === QuestionType.IndustryAreas ? lastReferenceMaterialId : null,
+                    reference_material:
+                        type === QuestionType.IndustryAreas ? lastReferenceMaterial : null,
                     data: '',
                     formatted_data: '',
                     answers: []

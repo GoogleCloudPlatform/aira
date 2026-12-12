@@ -1,15 +1,18 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { isEmpty } from 'lodash'
 import { ControllerRenderProps } from 'react-hook-form'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { IQuestionEditor } from '@/interfaces/question'
+import { IReferenceMaterialDetail } from '@/interfaces/reference-material'
 import { QuestionType } from '@/constants/enums'
 import { useLoading } from '@/context/loading'
+import { getReferenceMaterialById } from '@/services/reference-materials'
 
 import QuestionsEditor from '@/components/visors/QuestionsEditor'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogTrigger, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { LucideCircleCheck, LucideCircleX } from 'lucide-react'
+import { LoaderCircle, LucideCircleCheck, LucideCircleX } from 'lucide-react'
 import { useQuestions } from '@/context/questions'
 
 interface IQuestionDialogProps {
@@ -20,14 +23,70 @@ interface IQuestionDialogProps {
     preview?: boolean
 }
 
-const QuestionDialog: React.FC<IQuestionDialogProps> = ({ question, field, index, preview = false }) => {
+const QuestionDialog: React.FC<IQuestionDialogProps> = ({
+    question,
+    field,
+    index,
+    isEditable = true,
+    preview = false,
+}) => {
     const [openQuestionDialog, setOpenQuestionDialog] = useState(false)
     const [openDeleteDialog, setOpenDeleteDialog] = useState(false)
     const { loading } = useLoading()
+    const queryClient = useQueryClient()
 
-    const { type} = useQuestions()
+    const { type, syncQuestionReferenceMaterialSummary } = useQuestions()
 
     const t = useTranslations()
+
+    const isSpecificKnowledge = question.type === QuestionType.IndustryAreas
+    const currentMaterialStatus = question.reference_material?.status
+    const needsMaterialPolling =
+        isSpecificKnowledge &&
+        Boolean(question.reference_material_id) &&
+        !preview &&
+        isEditable &&
+        currentMaterialStatus !== 'ready' &&
+        currentMaterialStatus !== 'failed'
+
+    // Source: https://tanstack.com/query/v5/docs/framework/react/reference/useQuery
+    // Polling lives in QuestionDialog so it survives closing and reopening the dialog.
+    const { data: polledMaterial } = useQuery<IReferenceMaterialDetail>({
+        queryKey: ['reference-material', question.reference_material_id],
+        queryFn: () => getReferenceMaterialById(question.reference_material_id as string),
+        enabled: needsMaterialPolling,
+        retry: false,
+        refetchInterval: (query) => {
+            if (query.state.errorUpdateCount >= 5) return false
+            const status = query.state.data?.status
+            return !status || status === 'processing' || status === 'registering'
+                ? 3000
+                : false
+        },
+    })
+
+    useEffect(() => {
+        if (!polledMaterial || !question.order) return
+        syncQuestionReferenceMaterialSummary(Number(question.order), {
+            id: polledMaterial.id,
+            title: polledMaterial.title,
+            source_type: polledMaterial.source_type,
+            status: polledMaterial.status,
+            original_filename: polledMaterial.original_filename,
+            content_type: polledMaterial.content_type,
+            archived_at: polledMaterial.archived_at,
+        })
+        if (polledMaterial.status === 'ready') {
+            queryClient.invalidateQueries({ queryKey: ['reference-materials-picker'] })
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        polledMaterial?.id,
+        polledMaterial?.status,
+        polledMaterial?.title,
+        polledMaterial?.archived_at,
+        question.order,
+    ])
 
     const handleDeleteQuestion = (order: number) => {
         let updatedData = field.value
@@ -43,17 +102,31 @@ const QuestionDialog: React.FC<IQuestionDialogProps> = ({ question, field, index
         setOpenDeleteDialog(false)
     }
 
+    const effectiveMaterialStatus = polledMaterial?.status ?? currentMaterialStatus
+    const isMaterialProcessing =
+        isSpecificKnowledge &&
+        Boolean(question.reference_material_id) &&
+        (effectiveMaterialStatus === 'processing' || effectiveMaterialStatus === 'registering')
+    const hasReadyMaterialOrLegacyTheme = !isSpecificKnowledge
+        ? true
+        : question.reference_material_id
+            ? effectiveMaterialStatus === 'ready'
+            : Boolean(question.theme)
+    const isQuestionComplete = !isEmpty(question.data) && hasReadyMaterialOrLegacyTheme
+
     return (
         <Dialog key={index} open={openQuestionDialog} onOpenChange={setOpenQuestionDialog}>
             <DialogTrigger className="py-2 px-4 border dark:border-darkBorder dark:text-white rounded-md text-sm w-full text-start">
                 <div className="flex w-full justify-between items-center">
                     <span>{question.order} - {t(`form.exam.${question.type}`)}</span>
                     <i>
-                        {!isEmpty(question.data) ? 
+                        {isMaterialProcessing ? (
+                            <LoaderCircle className="w-5 h-5 animate-spin text-amber-500" />
+                        ) : isQuestionComplete ? (
                             <LucideCircleCheck className="w-5 h-5 text-green-500" />
-                            : 
+                        ) : (
                             <LucideCircleX className="w-5 h-5 text-destructive dark:text-darkDestructive" />
-                        }
+                        )}
                     </i>
                 </div>
             </DialogTrigger>
@@ -69,6 +142,7 @@ const QuestionDialog: React.FC<IQuestionDialogProps> = ({ question, field, index
                     question={question} 
                     field={field} 
                     index={index}
+                    isEditable={isEditable}
                     preview={preview}
                 />
                 <div className="w-full flex justify-end gap-4">

@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'react-toastify';
 
 import { IAnswer, IQuestionEditor } from '@/interfaces/question';
+import { IReferenceMaterialSummary } from '@/interfaces/reference-material';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { SchemaCreateExam, SchemaCreateExamDefaultValues, SchemaEditExam, SchemaEditExamDefaultValues } from '@/forms/exam/schema';
@@ -14,6 +15,7 @@ import { useLoading } from './loading';
 import { QuestionTheme, QuestionType } from '@/constants/enums';
 import { addDays } from 'date-fns';
 import { getMultipleChoiceQuestion, getQuestions, getTextQuestion, getWordsQuestion } from '@/services/questions';
+import { getReferenceMaterialErrorToastKey, isReferenceMaterialError } from '@/services/reference-materials';
 
 type TQuestionsProvider = {
     children: ReactNode,
@@ -28,6 +30,16 @@ interface IQuestionsContext {
     setUseReference: (useReference: boolean) => void
     handleChangeQuestionType: (type: string, value: any, order: number) => void
     handleChangeQuestionTheme: (theme: QuestionTheme, value: any, order: number) => void
+    handleChangeQuestionReferenceMaterial: (
+        materialId: string | null,
+        value: any,
+        order: number,
+        summary?: IReferenceMaterialSummary | null
+    ) => void
+    syncQuestionReferenceMaterialSummary: (
+        order: number,
+        summary: IReferenceMaterialSummary
+    ) => void
     handleWordsChange: (text: string, type: string, order: number) => void
     handlePhrasesChange: (value: { data: string; formatted_data: string }, type: string, order: number) => void
     handleMultipleChoiceChange: (value: { data: string; formatted_data: string }, order: number) => void
@@ -39,7 +51,7 @@ interface IQuestionsContext {
     setReference: React.Dispatch<React.SetStateAction<string>>
     setBlockedQuestions: React.Dispatch<React.SetStateAction<string[]>>
     generateWordsQuestion: (question: IQuestionEditor, quantity: number) => void,
-    generateQuestions: (value: { subject: string, questionType: string, setInitialValue: React.Dispatch<React.SetStateAction<TElement[]>>, setKey: React.Dispatch<React.SetStateAction<number>>, initialValue: TElement[], order: number, theme?: QuestionTheme }) => void
+    generateQuestions: (value: { subject: string, questionType: string, setInitialValue: React.Dispatch<React.SetStateAction<TElement[]>>, setKey: React.Dispatch<React.SetStateAction<number>>, initialValue: TElement[], order: number, theme?: QuestionTheme | null, referenceMaterialId?: string | null }) => void
 }
 
 const QuestionsContext = createContext<IQuestionsContext>({} as IQuestionsContext);
@@ -92,12 +104,22 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
         control: control as any
     });
 
-    const handleChangeQuestionType = (type: string, value: ControllerRenderProps<any, any>, order: number) => {
-        const newQuestions : Array<IQuestionEditor> = Object.assign([], value);
-        const newQuestion = newQuestions.find((q: IQuestionEditor) => q.order === order);
-        if (!newQuestion) return;
-        newQuestion.name = type;
-        newQuestion.type = type;
+    const handleChangeQuestionType = (nextType: string, value: ControllerRenderProps<any, any>, order: number) => {
+        const sourceQuestions: Array<IQuestionEditor> = Array.isArray(value)
+            ? value
+            : ((form.getValues().questions ?? []) as Array<IQuestionEditor>);
+        const newQuestions = sourceQuestions.map((q: IQuestionEditor) => {
+            if (q.order !== order) return q;
+            const isSpecific = nextType === QuestionType.IndustryAreas;
+            return {
+                ...q,
+                name: nextType,
+                type: nextType,
+                theme: isSpecific ? q.theme ?? null : null,
+                reference_material_id: isSpecific ? q.reference_material_id ?? null : null,
+                reference_material: isSpecific ? q.reference_material ?? null : null,
+            };
+        });
         field.onChange(newQuestions);
     }
 
@@ -107,6 +129,57 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
         if (!newQuestion) return;
         newQuestion.theme = theme;
         field.onChange(newQuestions);
+    }
+
+    const handleChangeQuestionReferenceMaterial = (
+        materialId: string | null,
+        value: ControllerRenderProps<any, any> | Array<IQuestionEditor>,
+        order: number,
+        summary?: IReferenceMaterialSummary | null
+    ) => {
+        const sourceQuestions: Array<IQuestionEditor> = Array.isArray(value)
+            ? value
+            : ((form.getValues().questions ?? []) as Array<IQuestionEditor>);
+        const newQuestions = sourceQuestions.map((q: IQuestionEditor) => {
+            if (q.order !== order) return q;
+            return {
+                ...q,
+                reference_material_id: materialId,
+                reference_material: summary ?? null,
+                theme: materialId ? null : q.theme,
+            };
+        });
+        field.onChange(newQuestions);
+    }
+
+    const syncQuestionReferenceMaterialSummary = (
+        order: number,
+        summary: IReferenceMaterialSummary
+    ) => {
+        const currentQuestions: Array<IQuestionEditor> = (form.getValues().questions ?? []) as Array<IQuestionEditor>;
+        let changed = false;
+        const nextQuestions = currentQuestions.map((q: IQuestionEditor) => {
+            if (q.order !== order || q.reference_material_id !== summary.id) {
+                return q;
+            }
+            const prev = q.reference_material;
+            if (
+                prev &&
+                prev.status === summary.status &&
+                prev.title === summary.title &&
+                prev.archived_at === summary.archived_at
+            ) {
+                return q;
+            }
+            changed = true;
+            return {
+                ...q,
+                reference_material: summary,
+            };
+        });
+        if (changed) {
+            field.onChange(nextQuestions);
+        }
     }
 
     const handleWordsChange = (text: string, type: string, order: number) => {
@@ -241,7 +314,7 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
         }
     }
 
-    const generateQuestions = async ({ subject, questionType, setInitialValue, setKey, initialValue, order, theme = null }: { subject: string, questionType: string, setInitialValue: React.Dispatch<React.SetStateAction<TElement[]>>, setKey: React.Dispatch<React.SetStateAction<number>>, initialValue: TElement[], order: number, theme?: QuestionTheme | null }) => {
+    const generateQuestions = async ({ subject, questionType, setInitialValue, setKey, initialValue, order, theme = null, referenceMaterialId = null }: { subject: string, questionType: string, setInitialValue: React.Dispatch<React.SetStateAction<TElement[]>>, setKey: React.Dispatch<React.SetStateAction<number>>, initialValue: TElement[], order: number, theme?: QuestionTheme | null, referenceMaterialId?: string | null }) => {
         const currentGrade: string = form.getValues().grade ?? '';
         if (!currentGrade || !currentGrade.trim()) {
             toast.error(t('toast.errors.form.select_grade_first'));
@@ -251,9 +324,18 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
         setLoading(true)
 
         try {
-            const ref = useReference ? reference : ''
+            const isSpecificKnowledge = questionType === QuestionType.IndustryAreas;
+            const ref = isSpecificKnowledge ? '' : (useReference ? reference : '');
 
-            const res = await getQuestions(questionType, subject, ref, blockedQuestions, theme, currentGrade)
+            const res = await getQuestions(
+                questionType,
+                subject,
+                ref,
+                blockedQuestions,
+                isSpecificKnowledge && referenceMaterialId ? null : theme,
+                currentGrade,
+                isSpecificKnowledge ? referenceMaterialId : null
+            )
             const decoder = new TextDecoder("utf-8");
             const fixedText = decoder.decode(new TextEncoder().encode(res.question));
 
@@ -272,7 +354,11 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
             }
         } catch (error) {
             console.error(error)
-            toast.error(t('toast.errors.form.generate_question'))
+            if (isReferenceMaterialError(error)) {
+                toast.error(t(getReferenceMaterialErrorToastKey(error)))
+            } else {
+                toast.error(t('toast.errors.form.generate_question'))
+            }
         } finally {
             setLoading(false)
         }
@@ -359,7 +445,9 @@ const QuestionsProvider: React.FC<TQuestionsProvider> = ({ children, type }) => 
             setBlockedQuestions,
             generateWordsQuestion,
             generateQuestions,
-            handleChangeQuestionTheme
+            handleChangeQuestionTheme,
+            handleChangeQuestionReferenceMaterial,
+            syncQuestionReferenceMaterialSummary
         }}>
             {children}
         </QuestionsContext.Provider>

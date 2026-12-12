@@ -550,3 +550,99 @@ test("reference materials endpoints, services, admin page, RBAC guard, and 3-loc
         }
     }
 });
+
+test("specific knowledge exam authoring uses dynamic picker, non-form inline upload, resilient polling, and ready gating", () => {
+    const formQuestionsSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "forms", "exam", "FormQuestions.tsx"),
+        "utf8"
+    );
+    assert.doesNotMatch(
+        formQuestionsSource,
+        /QuestionTheme\.MonicaAguaBoa/,
+        "FormQuestions.tsx must not default new questions to QuestionTheme.MonicaAguaBoa"
+    );
+    assert.match(formQuestionsSource, /reference_material_id/);
+
+    const questionDialogSource = fs.readFileSync(
+        path.join(
+            frontendRoot,
+            "src",
+            "forms",
+            "exam",
+            "question-dialog",
+            "QuestionDialog.tsx"
+        ),
+        "utf8"
+    );
+    assert.match(questionDialogSource, /isEditable=\{isEditable\}/);
+    assert.match(questionDialogSource, /['"]reference-material['"]/);
+    assert.match(questionDialogSource, /refetchInterval/);
+    assert.match(questionDialogSource, /errorUpdateCount\s*>=\s*5/);
+
+    const questionsEditorSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "visors", "QuestionsEditor.tsx"),
+        "utf8"
+    );
+    assert.doesNotMatch(
+        questionsEditorSource,
+        /QuestionTheme\.MonicaAguaBoa/,
+        "QuestionsEditor.tsx must not fallback to QuestionTheme.MonicaAguaBoa"
+    );
+    assert.doesNotMatch(
+        questionsEditorSource,
+        /Object\.values\(QuestionTheme\)/,
+        "QuestionsEditor.tsx must not render hardcoded Object.values(QuestionTheme)"
+    );
+    assert.doesNotMatch(
+        questionsEditorSource,
+        /<SelectItem[^>]*value=['"]['"]/,
+        "QuestionsEditor.tsx must never render <SelectItem value=\"\">"
+    );
+    assert.doesNotMatch(
+        questionsEditorSource,
+        /<form[\s>]/i,
+        "QuestionsEditor.tsx must not render a nested <form> inside the exam form dialog"
+    );
+    assert.doesNotMatch(
+        questionsEditorSource,
+        /<Dialog[\s>]/,
+        "QuestionsEditor.tsx must not stack a nested modal <Dialog>"
+    );
+    assert.match(questionsEditorSource, /['"]reference-materials-picker['"]/);
+    assert.match(questionsEditorSource, /page_size:\s*-1/);
+    assert.match(questionsEditorSource, /enabled:\s*!preview\s*&&\s*isEditable\s*&&\s*isAdmin/);
+    assert.match(questionsEditorSource, /isReferenceMaterialReady/);
+
+    const textEditorSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "text-editor", "TextEditor.tsx"),
+        "utf8"
+    );
+    assert.match(textEditorSource, /referenceMaterialId/);
+    assert.match(textEditorSource, /isReferenceMaterialReady/);
+    assert.match(textEditorSource, /select_reference_material_first/);
+
+    const questionsContextSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "context", "questions.tsx"),
+        "utf8"
+    );
+    assert.match(questionsContextSource, /handleChangeQuestionReferenceMaterial/);
+    assert.match(questionsContextSource, /referenceMaterialId/);
+
+    const schemaSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "forms", "exam", "schema.ts"),
+        "utf8"
+    );
+    assert.match(schemaSource, /reference_material_id/);
+    assert.match(schemaSource, /reference_material_required/);
+    assert.match(schemaSource, /path:\s*\[\s*["']questions["']\s*\]/);
+
+    for (const formFile of ["FormCreateExam.tsx", "FormEditExam.tsx"]) {
+        const src = fs.readFileSync(
+            path.join(frontendRoot, "src", "forms", "exam", formFile),
+            "utf8"
+        );
+        assert.match(src, /isReferenceMaterialError/);
+        assert.match(src, /getReferenceMaterialErrorToastKey/);
+        assert.match(src, /['"]reference-materials-picker['"]/);
+    }
+});

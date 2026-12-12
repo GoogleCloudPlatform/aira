@@ -37,6 +37,8 @@ interface TextEditorProps {
     order: number
     preview?: boolean,
     theme?: QuestionTheme | null
+    referenceMaterialId?: string | null
+    isReferenceMaterialReady?: boolean
 }
 
 const TextEditor: React.FC<TextEditorProps> = ({
@@ -44,7 +46,9 @@ const TextEditor: React.FC<TextEditorProps> = ({
     questionType,
     order,
     preview = false,
-    theme
+    theme,
+    referenceMaterialId = null,
+    isReferenceMaterialReady = false,
 }) => {
     const t = useTranslations('text-editor')
 
@@ -164,11 +168,22 @@ const TextEditor: React.FC<TextEditorProps> = ({
             case QuestionType.Phrases:
                 return generateTextQuestion({ subject, questionType, setInitialValue, setKey, initialValue, order })
             case QuestionType.IndustryAreas:
-                return generateQuestions({ subject, questionType, setInitialValue, setKey, initialValue, order, theme: theme as QuestionTheme })
+                return generateQuestions({
+                    subject,
+                    questionType,
+                    setInitialValue,
+                    setKey,
+                    initialValue,
+                    order,
+                    theme: theme ?? null,
+                    referenceMaterialId: referenceMaterialId ?? null,
+                })
             default:
                 return generateQuestions({ subject, questionType, setInitialValue, setKey, initialValue, order })
         }
     }
+
+    const isSpecificKnowledge = questionType === QuestionType.IndustryAreas;
 
     const handleDisableButton = ()=>{
         if (preview || !hasGrade) {
@@ -179,6 +194,10 @@ const TextEditor: React.FC<TextEditorProps> = ({
             return loading
         }
 
+        if (isSpecificKnowledge) {
+            return loading || !isReferenceMaterialReady
+        }
+
         if (questionType === 'multiple_choice') {
             return loading || (subject === '' && !useReference)
         }
@@ -187,6 +206,11 @@ const TextEditor: React.FC<TextEditorProps> = ({
     }
 
     const disableButton = handleDisableButton()
+    const disabledHint = !hasGrade
+        ? t('button.select_grade_first')
+        : isSpecificKnowledge && !isReferenceMaterialReady
+            ? t('button.select_reference_material_first')
+            : undefined;
 
     return (
         <>  
@@ -195,12 +219,16 @@ const TextEditor: React.FC<TextEditorProps> = ({
                     <div className='w-full flex flex-col lg:flex-row justify-end gap-2'>
                         <Input 
                             type='text' 
-                            disabled={preview || !hasGrade} 
-                            placeholder={t('input.reference', { question_type: t(`input.${questionType}`) })} 
+                            disabled={preview || !hasGrade || (isSpecificKnowledge && !isReferenceMaterialReady)} 
+                            placeholder={
+                                isSpecificKnowledge
+                                    ? t('input.specific_knowledge_optional_focus')
+                                    : t('input.reference', { question_type: t(`input.${questionType}`) })
+                            } 
                             value={subject} 
                             onChange={(e)=> setSubject(e.target.value)} className='w-full input-no-spinner'
                         />
-                        <Button type="button" disabled={disableButton} title={!hasGrade ? t('button.select_grade_first') : undefined} onClick={handleGenerateQuestion} className='flex items-center gap-2 w-full lg:max-w-[200px]'> 
+                        <Button type="button" disabled={disableButton} title={disabledHint} onClick={handleGenerateQuestion} className='flex items-center gap-2 w-full lg:max-w-[200px]'> 
                             {loading ? (
                                 <>
                                     <LoaderCircle className={`animate-spin text-white`} size={20}/>
@@ -217,6 +245,11 @@ const TextEditor: React.FC<TextEditorProps> = ({
                     {!hasGrade && !preview && (
                         <p className="text-xs text-amber-700 dark:text-amber-300 text-right">
                             {t('button.select_grade_first')}
+                        </p>
+                    )}
+                    {hasGrade && isSpecificKnowledge && !isReferenceMaterialReady && !preview && (
+                        <p className="text-xs text-amber-700 dark:text-amber-300 text-right">
+                            {t('button.select_reference_material_first')}
                         </p>
                     )}
                 </div>

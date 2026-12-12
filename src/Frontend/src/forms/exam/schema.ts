@@ -15,6 +15,8 @@ export const SchemaQuestionsCreation = z.object({
     data: z.string({ required_error: "toast.errors.form.required_field" }).min(1, { message: "toast.errors.form.required_field" }),
     formatted_data: z.string(),
     theme: z.nativeEnum(QuestionTheme).nullable(),
+    reference_material_id: z.string().uuid().nullable().optional(),
+    reference_material: z.any().nullable().optional(),
     answers: z.union([
         z.undefined(),
         z.array(z.object({
@@ -32,6 +34,8 @@ export const SchemaQuestionsEdition = z.object({
     data: z.string({ required_error: "toast.errors.form.required_field" }).min(1, { message: "toast.errors.form.required_field" }),
     formatted_data: z.string(),
     theme: z.nativeEnum(QuestionTheme).nullable(),
+    reference_material_id: z.string().uuid().nullable().optional(),
+    reference_material: z.any().nullable().optional(),
     answers: z.union([
         z.null(),
         z.undefined(),
@@ -115,6 +119,34 @@ export const SchemaCreateExam = z.object({
             path: ["questions"],
         })
     }
+
+    const missingRefMaterial = data.questions.some(
+        (question) =>
+            question.type === QuestionType.IndustryAreas &&
+            !question.reference_material_id
+    );
+    if (missingRefMaterial) {
+        ctx.addIssue({
+            code: "custom",
+            message: "toast.errors.form.reference_material_required",
+            path: ["questions"],
+        });
+    }
+
+    const unreadyRefMaterial = data.questions.some(
+        (question) =>
+            question.type === QuestionType.IndustryAreas &&
+            Boolean(question.reference_material_id) &&
+            Boolean(question.reference_material?.status) &&
+            question.reference_material.status !== "ready"
+    );
+    if (unreadyRefMaterial) {
+        ctx.addIssue({
+            code: "custom",
+            message: "toast.errors.form.reference_material_not_ready",
+            path: ["questions"],
+        });
+    }
 })
 
 export const SchemaEditExam = z.object({
@@ -190,6 +222,35 @@ export const SchemaEditExam = z.object({
             message: "toast.errors.form.missing_true",
             path: ["questions"],
         })
+    }
+
+    const missingRefMaterial = data.questions.some(
+        (question) =>
+            question.type === QuestionType.IndustryAreas &&
+            !question.reference_material_id &&
+            !question.theme
+    );
+    if (missingRefMaterial) {
+        ctx.addIssue({
+            code: "custom",
+            message: "toast.errors.form.reference_material_required",
+            path: ["questions"],
+        });
+    }
+
+    const unreadyRefMaterial = data.questions.some(
+        (question) =>
+            question.type === QuestionType.IndustryAreas &&
+            Boolean(question.reference_material_id) &&
+            Boolean(question.reference_material?.status) &&
+            question.reference_material.status !== "ready"
+    );
+    if (unreadyRefMaterial) {
+        ctx.addIssue({
+            code: "custom",
+            message: "toast.errors.form.reference_material_not_ready",
+            path: ["questions"],
+        });
     }
 
     return ctx.path

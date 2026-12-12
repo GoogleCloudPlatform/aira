@@ -7,6 +7,8 @@ import { ptBR, enUS, es } from "date-fns/locale";
 import { TFormCreateProps } from "@/interfaces/component";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createExam, getAvailableExamGrades, isGradeWithoutGroupsError } from "@/services/exam";
+import { getReferenceMaterialErrorToastKey, isReferenceMaterialError } from "@/services/reference-materials";
+import { QuestionType } from "@/constants/enums";
 import { getFormattedDate } from "@/utils";
 
 import QuestionPreview from "@/components/question-preview/QuestionsPreview";
@@ -77,21 +79,39 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
     const { errors } = form.formState
 
     const questions: IQuestion[] = useWatch({ control: form.control, name: 'questions' }) ?? [];
+    const hasUnreadyReferenceMaterial = questions.some(
+        (q) =>
+            q.type === QuestionType.IndustryAreas &&
+            Boolean(q.reference_material_id) &&
+            Boolean(q.reference_material?.status) &&
+            q.reference_material?.status !== 'ready'
+    );
 
     const onSubmit = async (values: z.infer<typeof SchemaCreateExam>) => {
-        if (isGradeSelectionBlocked) return;
+        if (isGradeSelectionBlocked || hasUnreadyReferenceMaterial) return;
         setLoading(true)
         try {
-            await createExam(values);
+            const payload = {
+                ...values,
+                questions: values.questions.map(
+                    ({ reference_material: _summary, ...question }) => question
+                ),
+            };
+            await createExam(payload);
             resetForm()
             setOpen(false)
             queryClient.invalidateQueries({ queryKey: ['exams'] });
+            queryClient.invalidateQueries({ queryKey: ['reference-materials'] });
+            queryClient.invalidateQueries({ queryKey: ['reference-materials-picker'] });
         } catch (error) {
             if (isGradeWithoutGroupsError(error)) {
                 toast.error(t('toast.errors.form.grade_without_groups'));
                 form.setValue('grade', '', { shouldValidate: true });
                 setGradeChangedWarning(false);
                 queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
+            } else if (isReferenceMaterialError(error)) {
+                toast.error(t(getReferenceMaterialErrorToastKey(error)));
+                queryClient.invalidateQueries({ queryKey: ['reference-materials-picker'] });
             } else {
                 toast.error(t('toast.errors.form.create_exam'));
             }
@@ -325,7 +345,7 @@ const FormCreateExam : React.FC<TFormCreateProps> = ({ setOpen }) => {
                                 type="submit"
                                 variant={"secondary"}
                                 className="w-full"
-                                disabled={loading || isGradeSelectionBlocked}
+                                disabled={loading || isGradeSelectionBlocked || hasUnreadyReferenceMaterial}
                             >
                                 { !loading ?  t('form.exam.create.confirm') : <Loading style="horizontal" text={true} size={16}/>}
                             </Button>

@@ -20,6 +20,8 @@ import { IExamResponse } from "@/interfaces/exam";
 import { SchemaEditExamDefaultValues } from "./schema";
 import { isEmpty } from "lodash";
 import { getAvailableExamGrades, isGradeWithoutGroupsError, updateExamById } from "@/services/exam";
+import { getReferenceMaterialErrorToastKey, isReferenceMaterialError } from "@/services/reference-materials";
+import { QuestionType } from "@/constants/enums";
 import { IQuestion } from "@/interfaces/question";
 import { TimePicker } from "@/components/ui/time-picker";
 import SkeletonSheet from "@/components/skeletons/SkeletonSheet";
@@ -93,6 +95,8 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
                     data: q.data || '',
                     formatted_data: q.formatted_data || '',
                     theme: q.theme ?? null,
+                    reference_material_id: q.reference_material_id ?? null,
+                    reference_material: q.reference_material ?? null,
                     answers: Array.isArray(q.answers) ? q.answers : []
                 }))
             };
@@ -106,21 +110,42 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
 
     const watchQuestions: IQuestion[] = useWatch({ control: form.control, name: 'questions' }) ?? [];
     const watchedGrade: string = useWatch({ control: form.control, name: 'grade' }) ?? '';
+    const hasUnreadyReferenceMaterial = watchQuestions.some(
+        (q) =>
+            q.type === QuestionType.IndustryAreas &&
+            Boolean(q.reference_material_id) &&
+            Boolean(q.reference_material?.status) &&
+            q.reference_material?.status !== 'ready'
+    );
     const { errors } = form.formState
 
     const onSubmit = async (values: z.infer<typeof formData.schema>) => {
+        if (hasUnreadyReferenceMaterial) return;
         setLoading(true)
         try {
-            await updateExamById(data.id, values);
+            const payload = {
+                ...values,
+                questions: Array.isArray(values.questions)
+                    ? values.questions.map(
+                        ({ reference_material: _summary, ...question }: any) => question
+                    )
+                    : values.questions,
+            };
+            await updateExamById(data.id, payload);
             resetForm()
             setOpen(false)
             queryClient.invalidateQueries({ queryKey: ['exams'] });
+            queryClient.invalidateQueries({ queryKey: ['reference-materials'] });
+            queryClient.invalidateQueries({ queryKey: ['reference-materials-picker'] });
         } catch (error) {
             if (isGradeWithoutGroupsError(error)) {
                 toast.error(t('toast.errors.form.grade_without_groups'));
                 form.setValue('grade', data?.grade || '', { shouldValidate: true });
                 setGradeChangedWarning(false);
                 queryClient.invalidateQueries({ queryKey: ['exam-available-grades'] });
+            } else if (isReferenceMaterialError(error)) {
+                toast.error(t(getReferenceMaterialErrorToastKey(error)));
+                queryClient.invalidateQueries({ queryKey: ['reference-materials-picker'] });
             } else {
                 toast.error(t('toast.errors.form.edit_exam'));
             }
@@ -376,6 +401,7 @@ const FormEditExam : React.FC<FormEditExamProps> = ({ formData, setOpen, preview
                                     loading ||
                                     preview ||
                                     !isEditable ||
+                                    hasUnreadyReferenceMaterial ||
                                     (isGradesError && watchedGrade !== currentExamGrade)
                                 }
                             >
