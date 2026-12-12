@@ -1,0 +1,272 @@
+"""Characterization and feature tests for exam available grades and validation."""
+
+from __future__ import annotations
+
+import datetime
+import typing
+import uuid
+
+import pytest
+import sqlalchemy as sa
+from api import dependencies, models
+from api.typings import SessionFactory
+from httpx import AsyncClient
+from passlib import context
+
+
+class _FakeSpeechV1:
+    """Minimal stub for Speech-to-Text v1 phrase-set calls in exam CRUD."""
+
+    def __init__(self) -> None:
+        self.created_phrase_sets: list[tuple[str, list[str]]] = []
+        self.deleted_phrase_sets: list[str] = []
+
+    async def create_phrase_set(self, phrases: list[str]) -> str:
+        phrase_id = f"phrase-set-{uuid.uuid4().hex[:8]}"
+        self.created_phrase_sets.append((phrase_id, phrases))
+        return phrase_id
+
+    async def delete_phrase_set(self, phrase_set_id: str) -> None:
+        self.deleted_phrase_sets.append(phrase_set_id)
+
+
+def _sample_question_payload(
+    *,
+    name: str = "Q1",
+    data: str = "casa bola pato",
+    order: int = 1,
+) -> dict[str, typing.Any]:
+    return {
+        "name": name,
+        "data": data,
+        "formatted_data": data,
+        "type": models.QuestionType.WORDS.value,
+        "theme": None,
+        "order": order,
+        "answers": None,
+    }
+
+
+def _sample_exam_payload(
+    *,
+    grade: str = models.Grades.FIRST_FUND.value,
+    name: str | None = None,
+    start_offset_days: int = 1,
+    end_offset_days: int = 5,
+    questions: list[dict[str, typing.Any]] | None = None,
+) -> dict[str, typing.Any]:
+    now = datetime.datetime.now(tz=datetime.UTC)
+    return {
+        "name": name or f"Exam-{uuid.uuid4().hex[:8]}",
+        "grade": grade,
+        "start_date": (now + datetime.timedelta(days=start_offset_days)).isoformat(),
+        "end_date": (now + datetime.timedelta(days=end_offset_days)).isoformat(),
+        "questions": (
+            questions if questions is not None else [_sample_question_payload()]
+        ),
+    }
+
+
+async def _get_or_create_series(
+    session_factory: SessionFactory,
+    name: str,
+) -> models.Series:
+    async with session_factory() as session:
+        existing = (
+            await session.execute(
+                sa.select(models.Series).where(models.Series.name == name)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing
+        series = models.Series(name=name, code=f"S{uuid.uuid4().hex[:8]}")
+        session.add(series)
+        await session.commit()
+        return series
+
+
+async def _get_or_create_shift(session_factory: SessionFactory) -> models.WorkShift:
+    async with session_factory() as session:
+        existing = (
+            await session.execute(
+                sa.select(models.WorkShift).where(models.WorkShift.code == "MORNING")
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing
+        shift = models.WorkShift(name="Manhã", code="MORNING")
+        session.add(shift)
+        await session.commit()
+        return shift
+
+
+async def _create_group_for_series_name(
+    session_factory: SessionFactory,
+    series_name: str,
+) -> models.Group:
+    series = await _get_or_create_series(session_factory, series_name)
+    shift = await _get_or_create_shift(session_factory)
+    suffix = uuid.uuid4().hex[:8]
+    org = models.Organization(
+        customer_id=None,
+        name=f"Org-{suffix}",
+        region="Sul",
+        city="Curitiba",
+        state="PR",
+    )
+    async with session_factory() as session:
+        session.add(org)
+        await session.flush()
+        group = models.Group(
+            name=f"Group-{suffix}",
+            customer_id=None,
+            organization_id=org.id,
+            series_id=series.id,
+            shift_id=shift.id,
+        )
+        session.add(group)
+        await session.commit()
+        return group
+
+
+async def _create_auth_headers_with_scopes(
+    unauthenticated_client: AsyncClient,
+    session_factory: SessionFactory,
+    scopes: list[str],
+) -> dict[str, str]:
+    role = models.Role(
+        name=f"role-{uuid.uuid4().hex[:8]}",
+        display_name={"en-US": "Role"},
+        description={"en-US": "Role"},
+        scopes=scopes,
+    )
+    email = f"user-{uuid.uuid4().hex[:8]}@example.com"
+    password = "Password123!"
+    hash_ctx = context.CryptContext(schemes=["bcrypt"], deprecated="auto")
+    async with session_factory() as session:
+        session.add(role)
+        await session.flush()
+        user = models.User(
+            external_id=None,
+            customer_id=None,
+            type=models.UserType.PASSWORD,
+            role_id=role.id,
+            name="Test Auth User",
+            email_address=email,
+            state="PR",
+            region="Sul",
+        )
+        user.set_password(password, hash_ctx)
+        session.add(user)
+        await session.commit()
+
+    resp = await unauthenticated_client.post(
+        "/api/v1/auth/token",
+        json={"email_address": email, "password": password},
+    )
+    assert resp.status_code == 200
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.asyncio
+async def test_characterization_exam_create_get_and_patch_baseline(
+    unauthenticated_client: AsyncClient,
+    session_factory: SessionFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pins baseline POST, GET /{exam_id}, and PATCH /{exam_id} behaviors."""
+    fake_speech = _FakeSpeechV1()
+    monkeypatch.setattr(
+        dependencies,
+        "get_speech_to_text",
+        lambda *_args, **_kwargs: fake_speech,
+    )
+    await _create_group_for_series_name(
+        session_factory, models.Grades.FIRST_FUND.value
+    )
+    admin_headers = await _create_auth_headers_with_scopes(
+        unauthenticated_client, session_factory, scopes=["admin"]
+    )
+
+    # 1. POST rejects start_date > end_date with 400 start_date_error
+    bad_dates_payload = _sample_exam_payload(
+        grade=models.Grades.FIRST_FUND.value,
+        start_offset_days=5,
+        end_offset_days=1,
+    )
+    r_bad_dates = await unauthenticated_client.post(
+        "/api/v1/exams", json=bad_dates_payload, headers=admin_headers
+    )
+    assert r_bad_dates.status_code == 400
+    assert r_bad_dates.json()["code"] == "start_date_error"
+
+    # 2. POST succeeds with valid payload and creates STT phrase set
+    create_payload = _sample_exam_payload(grade=models.Grades.FIRST_FUND.value)
+    r_create = await unauthenticated_client.post(
+        "/api/v1/exams", json=create_payload, headers=admin_headers
+    )
+    assert r_create.status_code == 200
+    created = r_create.json()
+    exam_id = created["id"]
+    assert created["name"] == create_payload["name"]
+    assert created["grade"] == models.Grades.FIRST_FUND.value
+    assert len(fake_speech.created_phrase_sets) == 1
+
+    # 3. GET /{exam_id} returns the created exam by UUID
+    r_get = await unauthenticated_client.get(
+        f"/api/v1/exams/{exam_id}", headers=admin_headers
+    )
+    assert r_get.status_code == 200
+    assert r_get.json()["id"] == exam_id
+    assert r_get.json()["grade"] == models.Grades.FIRST_FUND.value
+
+    # 4. PATCH /{exam_id} updates an editable future exam
+    patch_payload = _sample_exam_payload(
+        grade=models.Grades.FIRST_FUND.value,
+        name=f"Updated-{uuid.uuid4().hex[:8]}",
+    )
+    r_patch = await unauthenticated_client.patch(
+        f"/api/v1/exams/{exam_id}", json=patch_payload, headers=admin_headers
+    )
+    assert r_patch.status_code == 200
+    assert r_patch.json()["name"] == patch_payload["name"]
+
+    # 5. PATCH /{exam_id} rejects an already-started exam with 400
+    now = datetime.datetime.now(tz=datetime.UTC)
+    started_exam = models.Exam(
+        name=f"Started-{uuid.uuid4().hex[:8]}",
+        questions=[],
+        grade=models.Grades.FIRST_FUND,
+        start_date=now - datetime.timedelta(hours=1),
+        end_date=now + datetime.timedelta(days=1),
+    )
+    async with session_factory() as session:
+        session.add(started_exam)
+        await session.commit()
+
+    r_started = await unauthenticated_client.patch(
+        f"/api/v1/exams/{started_exam.id}", json=patch_payload, headers=admin_headers
+    )
+    assert r_started.status_code == 400
+    assert r_started.json()["code"] == "cant_edit_after_start_date"
+
+
+@pytest.mark.asyncio
+async def test_characterization_exam_create_requires_admin_auth(
+    unauthenticated_client: AsyncClient,
+    session_factory: SessionFactory,
+) -> None:
+    """Pins existing admin-only auth enforcement on POST /api/v1/exams."""
+    payload = _sample_exam_payload(grade=models.Grades.FIRST_FUND.value)
+
+    r_unauth = await unauthenticated_client.post("/api/v1/exams", json=payload)
+    assert r_unauth.status_code == 403
+
+    headers = await _create_auth_headers_with_scopes(
+        unauthenticated_client, session_factory, scopes=["exam.list"]
+    )
+    r_non_admin = await unauthenticated_client.post(
+        "/api/v1/exams", json=payload, headers=headers
+    )
+    assert r_non_admin.status_code == 401
