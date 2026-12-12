@@ -146,6 +146,12 @@ async def get_user_exam(
     exam_id: uuid.UUID = fastapi.Path(...),
     user_id: uuid.UUID = fastapi.Path(...),
     gen_ai: ports.GenAI = fastapi_injector.Injected(ports.GenAI),
+    get_platform_language: ports.GetPlatformLanguage = fastapi_injector.Injected(
+        ports.GetPlatformLanguage
+    ),
+    get_pedagogical_rubric: ports.GetPedagogicalRubric = fastapi_injector.Injected(
+        ports.GetPedagogicalRubric
+    ),
     uow_builder: ports.UnitOfWorkBuilder = fastapi_injector.Injected(
         ports.UnitOfWorkBuilder
     ),
@@ -211,24 +217,58 @@ async def get_user_exam(
                 response_data["audio_url"] = signed_audio_url
     exam_dict["questions"] = sorted(questions, key=lambda x: x["order"])
 
+    # Read existing feedback first in a brief UoW, then resolve rubric/language and call
+    # Gemini strictly outside any open UoW so nested pool checkouts cannot deadlock.
     async with uow_builder() as uow:
         exam_user = await uow.exam_user_repository.get(exam_id=exam_id, user_id=user_id)
-        if not exam_user.ai_exam_feedback:
-            exam_feedback = gen_ai.get_exam_feedback(questions)
-            exam_user.ai_exam_feedback = prompt_safety.sanitize_feedback_text(
-                exam_feedback,
-                max_length=prompt_safety.MAX_EXAM_FEEDBACK_LENGTH,
-            )
+        existing_feedback = exam_user.ai_exam_feedback
 
-        exam_dict["ai_exam_feedback"] = (
-            prompt_safety.sanitize_feedback_text(
-                exam_user.ai_exam_feedback,
-                max_length=prompt_safety.MAX_EXAM_FEEDBACK_LENGTH,
-            )
-            if isinstance(exam_user.ai_exam_feedback, str)
-            else exam_user.ai_exam_feedback
+    if not existing_feedback:
+        from api.domain.pedagogical_rubrics import (
+            SupportedLanguage,
+            get_default_rubric,
         )
-        await uow.commit()
+
+        platform_language = SupportedLanguage.PT_BR
+        try:
+            platform_language = await get_platform_language()
+        except Exception:
+            logger.warning("Failed to resolve platform language; falling back to pt-BR.")
+        try:
+            rubric = await get_pedagogical_rubric(
+                grade=exam.grade, language=platform_language
+            )
+        except Exception:
+            logger.warning(
+                "Failed to resolve pedagogical rubric; using built-in default."
+            )
+            rubric = get_default_rubric(exam.grade, platform_language)
+
+        exam_feedback = gen_ai.get_exam_feedback(
+            questions,
+            rubric=rubric,
+            language=platform_language,
+        )
+        sanitized_new_feedback = prompt_safety.sanitize_feedback_text(
+            exam_feedback,
+            max_length=prompt_safety.MAX_EXAM_FEEDBACK_LENGTH,
+        )
+        async with uow_builder() as uow:
+            exam_user = await uow.exam_user_repository.get(
+                exam_id=exam_id, user_id=user_id
+            )
+            exam_user.ai_exam_feedback = sanitized_new_feedback
+            await uow.commit()
+        existing_feedback = sanitized_new_feedback
+
+    exam_dict["ai_exam_feedback"] = (
+        prompt_safety.sanitize_feedback_text(
+            existing_feedback,
+            max_length=prompt_safety.MAX_EXAM_FEEDBACK_LENGTH,
+        )
+        if isinstance(existing_feedback, str)
+        else existing_feedback
+    )
 
     return schemas.ExamWithQuestionsDataGet(**exam_dict)
 

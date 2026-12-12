@@ -325,6 +325,12 @@ async def process(  # noqa: PLR0915
         ports.AnalyticalResult
     ),
     gen_ai: ports.GenAI = fastapi_injector.Injected(ports.GenAI),
+    get_platform_language: ports.GetPlatformLanguage = fastapi_injector.Injected(
+        ports.GetPlatformLanguage
+    ),
+    get_pedagogical_rubric: ports.GetPedagogicalRubric = fastapi_injector.Injected(
+        ports.GetPedagogicalRubric
+    ),
 ) -> fastapi.Response:
     """
     Receive pubsub message.
@@ -352,12 +358,48 @@ async def process(  # noqa: PLR0915
         pending_euq = await _assert_pending_result(uow, data.result_id)
         target_exam_id = pending_euq.exam_id
         target_user_id = pending_euq.user_id
+        authoritative_exam_grade = (
+            pending_euq.exam.grade if pending_euq.exam is not None else None
+        )
         authoritative_question = await uow.question_repository.get(
             pending_euq.question_id
         )
         authoritative_question_type = authoritative_question.type
         authoritative_question_text = authoritative_question.data
         authoritative_question_theme = authoritative_question.theme
+
+    from api.domain.pedagogical_rubrics import (
+        PedagogicalRubricData,
+        SupportedLanguage,
+        get_default_rubric,
+    )
+
+    platform_language = SupportedLanguage.PT_BR
+    try:
+        platform_language = await get_platform_language()
+    except Exception:
+        logger.warning("Failed to resolve platform language; falling back to pt-BR.")
+
+    active_rubric: PedagogicalRubricData | None = None
+    if authoritative_exam_grade is not None:
+        try:
+            active_rubric = await get_pedagogical_rubric(
+                grade=authoritative_exam_grade,
+                language=platform_language,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to resolve pedagogical rubric; using built-in default."
+            )
+            active_rubric = get_default_rubric(
+                authoritative_exam_grade,
+                platform_language,
+            )
+    else:
+        logger.warning(
+            "Orphaned exam reference on result_id; proceeding without rubric.",
+            extra={"result_id": str(data.result_id)},
+        )
 
     logger.info("Start processing data", extra={"result_id": str(data.result_id)})
     version = "v2"
@@ -399,19 +441,24 @@ async def process(  # noqa: PLR0915
                     extra={"result_id": str(data.result_id)},
                 )
                 ai_is_correct = False
-                ai_feedback = prompt_safety.INJECTION_FALLBACK_FEEDBACK
+                ai_feedback = prompt_safety.get_injection_fallback(
+                    platform_language.value
+                )
             else:
                 raw_is_correct, raw_feedback = gen_ai.evaluate_test(
                     authoritative_question_type,
                     authoritative_question_text,
                     tts_words,
                     question_theme=authoritative_question_theme,
+                    rubric=active_rubric,
+                    language=platform_language,
                 )
                 ai_is_correct, ai_feedback = prompt_safety.validate_evaluation_result(
                     authoritative_question_text,
                     tts_words,
                     raw_is_correct,
                     raw_feedback,
+                    language=platform_language.value,
                 )
             user_result = tts_words.split()
         case _:
@@ -655,6 +702,12 @@ async def convert_audio_type(
 )
 async def generate_words(
     gen_ai: ports.GenAI = fastapi_injector.Injected(ports.GenAI),
+    get_platform_language: ports.GetPlatformLanguage = fastapi_injector.Injected(
+        ports.GetPlatformLanguage
+    ),
+    get_pedagogical_rubric: ports.GetPedagogicalRubric = fastapi_injector.Injected(
+        ports.GetPedagogicalRubric
+    ),
     body: schemas.GenerateWord = fastapi.Body(...),
 ) -> schemas.GeneratedWords:
     if body.question_type not in {
@@ -662,7 +715,15 @@ async def generate_words(
         models.QuestionType.WORDS,
     }:
         raise errors.InvalidField("question_type")
-    list_words = gen_ai.generate_words(body.qty_words, body.question_type, body.words)
+    language = await get_platform_language()
+    rubric = await get_pedagogical_rubric(grade=body.grade, language=language)
+    list_words = gen_ai.generate_words(
+        body.qty_words,
+        body.question_type,
+        body.words,
+        rubric=rubric,
+        language=language,
+    )
     return schemas.GeneratedWords(
         words=list_words,
     )
@@ -674,6 +735,12 @@ async def generate_words(
 )
 async def generate_multiple_choice(
     gen_ai: ports.GenAI = fastapi_injector.Injected(ports.GenAI),
+    get_platform_language: ports.GetPlatformLanguage = fastapi_injector.Injected(
+        ports.GetPlatformLanguage
+    ),
+    get_pedagogical_rubric: ports.GetPedagogicalRubric = fastapi_injector.Injected(
+        ports.GetPedagogicalRubric
+    ),
     body: schemas.GenerateMultipleChoice = fastapi.Body(...),
 ) -> schemas.GeneratedMultipleChoice:
     if not (body.user_input or body.text_data):
@@ -681,8 +748,15 @@ async def generate_multiple_choice(
             status_code=400,
             detail="Invalid user_input and text_data.",
         )
+    language = await get_platform_language()
+    rubric = await get_pedagogical_rubric(grade=body.grade, language=language)
     question_info = gen_ai.generate_multiple_choice(
-        body.qty_options, body.text_data, body.user_input, body.block_questions
+        body.qty_options,
+        body.text_data,
+        body.user_input,
+        body.block_questions,
+        rubric=rubric,
+        language=language,
     )
     return schemas.GeneratedMultipleChoice(
         question=question_info["question"],
@@ -695,13 +769,29 @@ async def generate_multiple_choice(
 )
 async def generate_text(
     gen_ai: ports.GenAI = fastapi_injector.Injected(ports.GenAI),
-    subject: str = fastapi.Query(
-        default="infantil",
-        max_length=500,
-        description="The subject for text generation",
+    get_platform_language: ports.GetPlatformLanguage = fastapi_injector.Injected(
+        ports.GetPlatformLanguage
     ),
-) -> schemas.GeneratedWords:
-    return fastapi.Response(status_code=200, content=gen_ai.generate_text(subject))
+    get_pedagogical_rubric: ports.GetPedagogicalRubric = fastapi_injector.Injected(
+        ports.GetPedagogicalRubric
+    ),
+    grade: models.Grades = fastapi.Query(
+        ...,
+        description="Target school grade for calibrating text complexity",
+    ),
+    subject: str = fastapi.Query(
+        default="",
+        max_length=500,
+        description="Optional subject for text generation",
+    ),
+) -> fastapi.Response:
+    language = await get_platform_language()
+    rubric = await get_pedagogical_rubric(grade=grade, language=language)
+    return fastapi.Response(
+        status_code=200,
+        content=gen_ai.generate_text(subject, rubric=rubric, language=language),
+        media_type="text/plain",
+    )
 
 
 @router.post(
@@ -710,6 +800,12 @@ async def generate_text(
 )
 async def generate_question(
     gen_ai: ports.GenAI = fastapi_injector.Injected(ports.GenAI),
+    get_platform_language: ports.GetPlatformLanguage = fastapi_injector.Injected(
+        ports.GetPlatformLanguage
+    ),
+    get_pedagogical_rubric: ports.GetPedagogicalRubric = fastapi_injector.Injected(
+        ports.GetPedagogicalRubric
+    ),
     body: schemas.GenerateQuestion = fastapi.Body(...),
 ) -> schemas.GeneratedQuestion:
     if not (body.user_input or body.question_theme or body.text_data):
@@ -717,6 +813,8 @@ async def generate_question(
             status_code=400,
             detail="Invalid user_input and text_data.",
         )
+    language = await get_platform_language()
+    rubric = await get_pedagogical_rubric(grade=body.grade, language=language)
     return schemas.GeneratedQuestion(
         question=gen_ai.generate_question(
             body.question_type,
@@ -724,6 +822,8 @@ async def generate_question(
             body.user_input,
             body.block_questions,
             body.question_theme,
+            rubric=rubric,
+            language=language,
         ),
     )
 

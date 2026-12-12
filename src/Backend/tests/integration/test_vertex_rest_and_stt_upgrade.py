@@ -37,6 +37,25 @@ def _build_lightweight_processor_app(fake_genai: ports.GenAI) -> fastapi.FastAPI
         }
     )
 
+    class _StubLang(ports.GetPlatformLanguage):
+        async def __call__(self) -> typing.Any:
+            from api.domain.pedagogical_rubrics import SupportedLanguage
+
+            return SupportedLanguage.PT_BR
+
+        async def get_with_metadata(self) -> tuple[typing.Any, typing.Any]:
+            from api.domain.pedagogical_rubrics import SupportedLanguage
+
+            return SupportedLanguage.PT_BR, None
+
+    class _StubRubric(ports.GetPedagogicalRubric):
+        async def __call__(
+            self, grade: models.Grades, language: typing.Any
+        ) -> typing.Any:
+            from api.domain.pedagogical_rubrics import get_default_rubric
+
+            return get_default_rubric(grade, language)
+
     class _MinimalModule(injector.Module):
         @injector.multiprovider
         @injector.singleton
@@ -47,6 +66,16 @@ def _build_lightweight_processor_app(fake_genai: ports.GenAI) -> fastapi.FastAPI
         @injector.singleton
         def provide_genai(self) -> ports.GenAI:
             return fake_genai
+
+        @injector.provider
+        @injector.singleton
+        def provide_platform_language(self) -> ports.GetPlatformLanguage:
+            return _StubLang()
+
+        @injector.provider
+        @injector.singleton
+        def provide_pedagogical_rubric(self) -> ports.GetPedagogicalRubric:
+            return _StubRubric()
 
     container = injector.Injector((_MinimalModule(), TracingModule()))
     app = factory.create_app(container)
@@ -130,11 +159,14 @@ def test_characterization_backend_stt_chirp_current_defaults(
 class _CharacterizationGenAI(ports.GenAI):
     def generate_words(
         self,
-        qty_words: str,
+        qty_words: int | str,
         question_type: models.QuestionType,
         block_words: list[str] | None = None,
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
     ) -> typing.Any:
-        del qty_words, question_type, block_words
+        del qty_words, question_type, block_words, rubric, language
         return ["casa", "bola"]
 
     def generate_multiple_choice(
@@ -143,8 +175,11 @@ class _CharacterizationGenAI(ports.GenAI):
         text: str | None,
         user_input: str | None,
         block_questions: list[str] | None = None,
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
     ) -> dict[str, typing.Any]:
-        del qty, text, user_input, block_questions
+        del qty, text, user_input, block_questions, rubric, language
         return {
             "question": "Qual e a cor?",
             "answers": [
@@ -153,8 +188,14 @@ class _CharacterizationGenAI(ports.GenAI):
             ],
         }
 
-    def generate_text(self, subject: str = "infantil") -> str:
-        del subject
+    def generate_text(
+        self,
+        subject: str = "infantil",
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
+    ) -> str:
+        del subject, rubric, language
         return "Titulo\nEra uma vez."
 
     def generate_question(
@@ -164,8 +205,19 @@ class _CharacterizationGenAI(ports.GenAI):
         user_input: str | None,
         block_questions: list[str] | None,
         question_theme: models.QuestionTheme | None = None,
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
     ) -> str:
-        del question_type, text_data, user_input, block_questions, question_theme
+        del (
+            question_type,
+            text_data,
+            user_input,
+            block_questions,
+            question_theme,
+            rubric,
+            language,
+        )
         return "Por que chove?"
 
     def evaluate_test(
@@ -174,12 +226,21 @@ class _CharacterizationGenAI(ports.GenAI):
         text_data: str,
         tts_data: str,
         question_theme: models.QuestionTheme | None = None,
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
     ) -> tuple[bool | None, str | None]:
-        del question_type, text_data, tts_data, question_theme
+        del question_type, text_data, tts_data, question_theme, rubric, language
         return True, "ok"
 
-    def get_exam_feedback(self, questions: list[typing.Any]) -> str:
-        del questions
+    def get_exam_feedback(
+        self,
+        questions: list[typing.Any],
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
+    ) -> str:
+        del questions, rubric, language
         return "feedback"
 
     async def index_document(
@@ -218,6 +279,7 @@ async def test_characterization_processor_genai_endpoints_contract() -> None:
                 "qty_words": 2,
                 "question_type": models.QuestionType.WORDS.value,
                 "words": [],
+                "grade": models.Grades.FIRST_FUND.value,
             },
         )
         assert words_resp.status_code == 200
@@ -230,13 +292,17 @@ async def test_characterization_processor_genai_endpoints_contract() -> None:
                 "text_data": "O ceu e azul.",
                 "user_input": None,
                 "block_questions": [],
+                "grade": models.Grades.FIRST_FUND.value,
             },
         )
         assert mc_resp.status_code == 200
         assert mc_resp.json()["question"] == "Qual e a cor?"
         assert len(mc_resp.json()["answers"]) == 2
 
-        text_resp = await client.get("/api/v1/processor/generate_text?subject=animais")
+        text_resp = await client.get(
+            "/api/v1/processor/generate_text",
+            params={"subject": "animais", "grade": models.Grades.FIRST_FUND.value},
+        )
         assert text_resp.status_code == 200
         assert text_resp.text == "Titulo\nEra uma vez."
 
@@ -246,6 +312,7 @@ async def test_characterization_processor_genai_endpoints_contract() -> None:
                 "question_type": models.QuestionType.SHORT_EXPLANATIONS.value,
                 "user_input": "chuva",
                 "block_questions": [],
+                "grade": models.Grades.FIRST_FUND.value,
             },
         )
         assert q_resp.status_code == 200
@@ -1134,6 +1201,7 @@ async def test_processor_schemas_reject_unbounded_generation_limits() -> None:
                 "qty_words": 0,
                 "question_type": models.QuestionType.WORDS.value,
                 "words": [],
+                "grade": models.Grades.FIRST_FUND.value,
             },
         )
         assert bad_words.status_code == 422
@@ -1145,6 +1213,7 @@ async def test_processor_schemas_reject_unbounded_generation_limits() -> None:
                 "text_data": "Texto",
                 "user_input": None,
                 "block_questions": [],
+                "grade": models.Grades.FIRST_FUND.value,
             },
         )
         assert bad_mc.status_code == 422

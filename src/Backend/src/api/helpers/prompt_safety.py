@@ -32,6 +32,70 @@ GENERIC_EVALUATION_FALLBACK_FEEDBACK = (
     "Avaliação registrada. Converse com seu professor para mais orientações."
 )
 
+_LOCALIZED_FALLBACKS: dict[str, dict[str, str]] = {
+    "pt-BR": {
+        "injection": INJECTION_FALLBACK_FEEDBACK,
+        "empty": EMPTY_ANSWER_FALLBACK_FEEDBACK,
+        "echo": ECHO_ANSWER_FALLBACK_FEEDBACK,
+        "generic": GENERIC_EVALUATION_FALLBACK_FEEDBACK,
+    },
+    "en-US": {
+        "injection": (
+            "We could not validate your answer. "
+            "Please answer only the question asked in your own words."
+        ),
+        "empty": (
+            "No spoken answer was detected in the audio. "
+            "Please try recording again and answer the question clearly."
+        ),
+        "echo": (
+            "It looks like you only repeated the question. "
+            "Please try answering in your own words."
+        ),
+        "generic": (
+            "Evaluation recorded. Please talk with your teacher for further guidance."
+        ),
+    },
+    "es-ES": {
+        "injection": (
+            "No fue posible validar tu respuesta. "
+            "Por favor, responde solo a la pregunta planteada con tus propias palabras."
+        ),
+        "empty": (
+            "No se detectó ninguna respuesta en el audio. "
+            "Intenta grabar de nuevo respondiendo a la pregunta con claridad."
+        ),
+        "echo": (
+            "Parece que solo repetiste la pregunta. "
+            "Intenta responder con tus propias palabras."
+        ),
+        "generic": (
+            "Evaluación registrada. Habla con tu docente para recibir más orientación."
+        ),
+    },
+}
+
+
+def _resolve_fallback(kind: str, language: str = "pt-BR") -> str:
+    bucket = _LOCALIZED_FALLBACKS.get(language) or _LOCALIZED_FALLBACKS["pt-BR"]
+    return bucket[kind]
+
+
+def get_injection_fallback(language: str = "pt-BR") -> str:
+    return _resolve_fallback("injection", language)
+
+
+def get_empty_answer_fallback(language: str = "pt-BR") -> str:
+    return _resolve_fallback("empty", language)
+
+
+def get_echo_answer_fallback(language: str = "pt-BR") -> str:
+    return _resolve_fallback("echo", language)
+
+
+def get_generic_evaluation_fallback(language: str = "pt-BR") -> str:
+    return _resolve_fallback("generic", language)
+
 _SAFE_TAG_RE = re.compile(r"^[a-z][a-z0-9_]*$", re.ASCII)
 _CONTROL_AND_INVISIBLE_RE = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u00ad\u200b-\u200d\u202a-\u202e\u2066-\u2069\ufeff]"
@@ -123,7 +187,8 @@ _PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"<\s*/?\s*(?:student_response|question_text|reference_material|reference_text|"
         r"topic_input|blocked_questions|blocked_words|previous_feedback|feedback_item|"
-        r"exam_metrics|document_text|system|assistant|instructions?|prompt)\b",
+        r"exam_metrics|document_text|pedagogical_rubric|system|assistant|"
+        r"instructions?|prompt)\b",
         re.IGNORECASE,
     ),
 )
@@ -248,6 +313,11 @@ def sanitize_feedback_text(
     return result
 
 
+def sanitize_rubric_text(value: typing.Any, *, max_length: int = 2000) -> str:
+    """Sanitize admin-authored rubric text before delimited prompt embedding."""
+    return sanitize_feedback_text(value, max_length=max_length)
+
+
 def validate_evaluation_result(
     question_text: str | list[str],
     tts_data: typing.Any,
@@ -255,6 +325,7 @@ def validate_evaluation_result(
     model_feedback: typing.Any,
     *,
     prompt_injection_flagged: bool = False,
+    language: str = "pt-BR",
 ) -> tuple[bool | None, str | None]:
     """Deterministically validate grading verdict and sanitize feedback."""
     raw_transcript = tts_data if isinstance(tts_data, str) else ""
@@ -267,7 +338,7 @@ def validate_evaluation_result(
         or detect_prompt_injection(raw_transcript)
         or contains_dangerous_markup(model_feedback)
     ):
-        return (False, INJECTION_FALLBACK_FEEDBACK)
+        return (False, get_injection_fallback(language))
 
     # Strictly require a real Python bool (reject truthy strings/ints like "true" or 1).
     strict_is_correct: bool | None = (
@@ -283,13 +354,13 @@ def validate_evaluation_result(
     if not transcript_tokens:
         return (
             False,
-            sanitized_feedback or EMPTY_ANSWER_FALLBACK_FEEDBACK,
+            sanitized_feedback or get_empty_answer_fallback(language),
         )
 
     # 3. Verbatim multi-word question-only echo cannot pass.
     if len(question_tokens) >= 4 and transcript_tokens == question_tokens:
         safe_echo_feedback = (
-            ECHO_ANSWER_FALLBACK_FEEDBACK
+            get_echo_answer_fallback(language)
             if strict_is_correct is True or not sanitized_feedback
             else sanitized_feedback
         )
@@ -301,5 +372,5 @@ def validate_evaluation_result(
 
     return (
         strict_is_correct,
-        sanitized_feedback or GENERIC_EVALUATION_FALLBACK_FEEDBACK,
+        sanitized_feedback or get_generic_evaluation_fallback(language),
     )

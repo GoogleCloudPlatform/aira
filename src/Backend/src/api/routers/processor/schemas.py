@@ -207,6 +207,7 @@ class GenerateWord(pydantic.BaseModel):
     qty_words: int = pydantic.Field(..., ge=1, le=200)
     question_type: models.QuestionType
     words: list[str] | None = pydantic.Field(default=None, max_items=500)
+    grade: models.Grades
 
 
 class GenerateMultipleChoice(pydantic.BaseModel):
@@ -218,6 +219,7 @@ class GenerateMultipleChoice(pydantic.BaseModel):
     text_data: str | None
     user_input: str | None
     block_questions: list[str] | None = pydantic.Field(default=None, max_items=100)
+    grade: models.Grades
 
 
 class GenerateQuestion(pydantic.BaseModel):
@@ -230,6 +232,7 @@ class GenerateQuestion(pydantic.BaseModel):
     text_data: str | None
     block_questions: list[str] | None = pydantic.Field(default=None, max_items=100)
     question_theme: models.QuestionTheme | None
+    grade: models.Grades
 
 
 class GeneratedWords(pydantic.BaseModel):

@@ -146,14 +146,21 @@ class MockGenAI(ports.GenAI):
         self.deleted_doc_ids = []
         self.exam_feedback_calls: list[list[typing.Any]] = []
         self.evaluate_test_calls: list[tuple[typing.Any, ...]] = []
+        self.last_rubric: typing.Any = None
+        self.last_language: typing.Any = None
 
     def generate_words(
         self,
-        qty_words: str,
+        qty_words: int | str,
         question_type: models.QuestionType,
         block_words: list[str] | None = None,
-    ) -> str:
-        return "word"
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
+    ) -> list[str]:
+        self.last_rubric = rubric
+        self.last_language = language
+        return ["word"]
 
     def generate_multiple_choice(
         self,
@@ -161,10 +168,29 @@ class MockGenAI(ports.GenAI):
         text: str | None,
         user_input: str | None,
         block_questions: list[str] | None = None,
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
     ) -> dict[str, typing.Any]:
-        return {}
+        self.last_rubric = rubric
+        self.last_language = language
+        return {
+            "question": "question",
+            "answers": [
+                {"answer": "A", "is_correct": True},
+                {"answer": "B", "is_correct": False},
+            ],
+        }
 
-    def generate_text(self, subject: str = "infantil") -> str:
+    def generate_text(
+        self,
+        subject: str = "infantil",
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
+    ) -> str:
+        self.last_rubric = rubric
+        self.last_language = language
         return "text"
 
     def generate_question(
@@ -174,7 +200,12 @@ class MockGenAI(ports.GenAI):
         user_input: str | None,
         block_questions: list[str],
         question_theme: models.QuestionTheme | None = None,
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
     ) -> str:
+        self.last_rubric = rubric
+        self.last_language = language
         return "question"
 
     def evaluate_test(
@@ -183,13 +214,26 @@ class MockGenAI(ports.GenAI):
         text_data: str,
         tts_data: str,
         question_theme: models.QuestionTheme | None = None,
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
     ) -> tuple[bool, str]:
+        self.last_rubric = rubric
+        self.last_language = language
         self.evaluate_test_calls.append(
             (question_type, text_data, tts_data, question_theme)
         )
         return True, "correct"
 
-    def get_exam_feedback(self, questions: list[typing.Any]) -> str:
+    def get_exam_feedback(
+        self,
+        questions: list[typing.Any],
+        *,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
+    ) -> str:
+        self.last_rubric = rubric
+        self.last_language = language
         self.exam_feedback_calls.append(questions)
         return "feedback"
 

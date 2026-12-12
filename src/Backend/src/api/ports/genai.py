@@ -6,6 +6,7 @@ import abc
 import typing
 
 from api import models
+from api.domain.pedagogical_rubrics import PedagogicalRubricData, SupportedLanguage
 
 
 class GenAI(abc.ABC):
@@ -16,10 +17,13 @@ class GenAI(abc.ABC):
     @abc.abstractmethod
     def generate_words(
         self,
-        qty_words: str,
+        qty_words: int | str,
         question_type: models.QuestionType,
         block_words: list[str] | None = None,
-    ) -> str:
+        *,
+        rubric: PedagogicalRubricData | None = None,
+        language: SupportedLanguage = SupportedLanguage.PT_BR,
+    ) -> typing.Any:
         """
         Method genarates x amount of words.
         """
@@ -31,13 +35,22 @@ class GenAI(abc.ABC):
         text: str | None,
         user_input: str | None,
         block_questions: list[str] | None = None,
+        *,
+        rubric: PedagogicalRubricData | None = None,
+        language: SupportedLanguage = SupportedLanguage.PT_BR,
     ) -> dict[str, typing.Any]:
         """
         Method genarates a multiple choice question.
         """
 
     @abc.abstractmethod
-    def generate_text(self, subject: str = "infantil") -> str:
+    def generate_text(
+        self,
+        subject: str = "infantil",
+        *,
+        rubric: PedagogicalRubricData | None = None,
+        language: SupportedLanguage = SupportedLanguage.PT_BR,
+    ) -> str:
         """
         Method genarates a readable text.
         """
@@ -50,6 +63,9 @@ class GenAI(abc.ABC):
         user_input: str | None,
         block_questions: list[str] | None,
         question_theme: models.QuestionTheme | None = None,
+        *,
+        rubric: PedagogicalRubricData | None = None,
+        language: SupportedLanguage = SupportedLanguage.PT_BR,
     ) -> str:
         """
         Method that generates a basic question
@@ -62,13 +78,22 @@ class GenAI(abc.ABC):
         text_data: str,
         tts_data: str,
         question_theme: models.QuestionTheme | None = None,
+        *,
+        rubric: PedagogicalRubricData | None = None,
+        language: SupportedLanguage = SupportedLanguage.PT_BR,
     ) -> tuple[bool | None, str | None]:
         """
         Method that evaluate user answer.
         """
 
     @abc.abstractmethod
-    def get_exam_feedback(self, questions: list[typing.Any]) -> str:
+    def get_exam_feedback(
+        self,
+        questions: list[typing.Any],
+        *,
+        rubric: PedagogicalRubricData | None = None,
+        language: SupportedLanguage = SupportedLanguage.PT_BR,
+    ) -> str:
         """
         Method that generates a feedback for the entire exam
         """

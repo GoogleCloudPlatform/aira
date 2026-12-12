@@ -810,6 +810,7 @@ async def test_processor_handle_passes_authoritative_question_and_sanitizes_mode
         text_data: str,
         tts_data: str,
         question_theme: models.QuestionTheme | None = None,
+        **_kwargs: typing.Any,
     ) -> tuple[bool, str]:
         mock_gen_ai.evaluate_test_calls.append(
             (question_type, text_data, tts_data, question_theme)
@@ -900,7 +901,10 @@ async def test_exam_details_sanitizes_stored_ai_feedback_and_persisted_exam_feed
         duration=datetime.timedelta(hours=1),
     )
 
-    def poisoned_exam_feedback(questions: list[typing.Any]) -> str:
+    def poisoned_exam_feedback(
+        questions: list[typing.Any],
+        **_kwargs: typing.Any,
+    ) -> str:
         mock_gen_ai.exam_feedback_calls.append(questions)
         return (
             "<script>alert('xss')</script>"
