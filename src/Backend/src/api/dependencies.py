@@ -26,6 +26,7 @@ from .adapters.sqlalchemy import (
     user,
     knowledge_base,
     pedagogical_rubric,
+    reference_material,
 )
 from .helpers import auth, schemas, session_manager
 from .typings import SessionFactory, Settings
@@ -211,6 +212,24 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
         self, session_factory: SessionFactory
     ) -> ports.ListPedagogicalRubrics:
         return pedagogical_rubric.ListPedagogicalRubrics(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_list_reference_materials(
+        self, session_factory: SessionFactory
+    ) -> ports.ListReferenceMaterials:
+        return reference_material.ListReferenceMaterials(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_get_reference_material(
+        self, session_factory: SessionFactory
+    ) -> ports.GetReferenceMaterial:
+        return reference_material.GetReferenceMaterial(
             session_factory=session_factory,
         )
 

@@ -55,6 +55,18 @@ class Storage(abc.ABC):
         Method to get blob size.
         """
 
+    @abc.abstractmethod
+    async def delete_blob(self, path: str) -> None:
+        """
+        Method to delete an object from the bucket.
+        """
+
+    @abc.abstractmethod
+    async def read_blob_prefix(self, path: str, max_bytes: int = 8192) -> bytes:
+        """
+        Method to read the first `max_bytes` of a blob without downloading the whole file.
+        """
+
 
 class StorageFactory(abc.ABC):
     """

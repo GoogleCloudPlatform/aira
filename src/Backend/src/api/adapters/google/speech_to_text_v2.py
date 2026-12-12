@@ -265,6 +265,51 @@ class SpeechToTextV2(ports.SpeechToText):
     async def delete_phrase_set(self, phrase_set_id: str) -> None:
         return
 
+    async def transcribe_media(
+        self,
+        *,
+        path: str,
+        sample_rate: int = 16000,
+        channels: int = 1,
+        timeout_seconds: float = 240.0,
+    ) -> str:
+        """Transcribe instructional audio/video cleanly without reading-fluency postprocessing."""
+        recognizer = self.recognizer_name["latest_long"]
+        config = cloud_speech.RecognitionConfig(
+            explicit_decoding_config=cloud_speech.ExplicitDecodingConfig(
+                encoding=cloud_speech.ExplicitDecodingConfig.AudioEncoding.LINEAR16,
+                sample_rate_hertz=sample_rate,
+                audio_channel_count=channels,
+            ),
+        )
+        request = cloud_speech.BatchRecognizeRequest(
+            recognizer=recognizer,
+            config=config,
+            files=[cloud_speech.BatchRecognizeFileMetadata(uri=path)],
+            recognition_output_config=cloud_speech.RecognitionOutputConfig(
+                inline_response_config=cloud_speech.InlineOutputConfig()
+            ),
+        )
+        operation = await self.client.batch_recognize(request=request)
+        response: cloud_speech.BatchRecognizeResponse = await operation.result(  # type: ignore[no-untyped-call]
+            timeout=timeout_seconds
+        )
+        file_result = response.results.get(path)
+        if file_result is None:
+            raise RuntimeError("Speech-to-Text v2 returned no transcript for file.")
+        if getattr(file_result, "error", None) and getattr(
+            file_result.error, "code", 0
+        ):
+            raise RuntimeError(
+                f"Speech-to-Text v2 batch error code {file_result.error.code}."
+            )
+        segments: list[str] = []
+        transcript_stt = file_result.transcript
+        for result in transcript_stt.results:
+            if result.alternatives and result.alternatives[0].transcript:
+                segments.append(result.alternatives[0].transcript.strip())
+        return " ".join(seg for seg in segments if seg)
+
     # pylint: disable=too-many-arguments
     async def _rerun_audio(
         self,
@@ -610,3 +655,15 @@ class SpeechToTextV2Chirp(ports.SpeechToText):
         ).run(overwrite_output=True, quiet=True)
         os.remove(audio_path)
         return audio_cutted
+
+    async def transcribe_media(
+        self,
+        *,
+        path: str,
+        sample_rate: int = 16000,
+        channels: int = 1,
+        timeout_seconds: float = 240.0,
+    ) -> str:
+        raise NotImplementedError(
+            "Reference material media transcription uses SpeechToTextV2 latest_long."
+        )

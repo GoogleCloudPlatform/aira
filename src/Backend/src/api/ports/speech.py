@@ -40,3 +40,17 @@ class SpeechToText(abc.ABC):
         """
         Method to delete a phrase set.
         """
+
+    @abc.abstractmethod
+    async def transcribe_media(
+        self,
+        *,
+        path: str,
+        sample_rate: int = 16000,
+        channels: int = 1,
+        timeout_seconds: float = 240.0,
+    ) -> str:
+        """
+        Transcribe instructional audio/video without reading-fluency silence slicing
+        or number-to-written-text rewriting.
+        """

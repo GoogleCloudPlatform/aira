@@ -220,3 +220,15 @@ class SpeechToText(ports.SpeechToText):
         )
         adaptation_client = speech.AdaptationAsyncClient(credentials=self.credentials)
         await adaptation_client.delete_phrase_set(name=parent)
+
+    async def transcribe_media(
+        self,
+        *,
+        path: str,
+        sample_rate: int = 16000,
+        channels: int = 1,
+        timeout_seconds: float = 240.0,
+    ) -> str:
+        raise NotImplementedError(
+            "Reference material media transcription requires SpeechToTextV2."
+        )

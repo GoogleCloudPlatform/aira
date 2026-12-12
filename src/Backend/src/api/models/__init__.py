@@ -23,6 +23,11 @@ from .tutorials import Tutorial
 from .users import User, UserGroup, UserOrganization, UserType
 from .knowledge_base import KnowledgeBaseFile
 from .pedagogical_rubric import PedagogicalRubric, PlatformSetting
+from .reference_material import (
+    ReferenceMaterial,
+    ReferenceMaterialSourceType,
+    ReferenceMaterialStatus,
+)
 
 __all__ = (
     "City",
@@ -52,5 +57,8 @@ __all__ = (
     "KnowledgeBaseFile",
     "PedagogicalRubric",
     "PlatformSetting",
+    "ReferenceMaterial",
+    "ReferenceMaterialSourceType",
+    "ReferenceMaterialStatus",
 )
 

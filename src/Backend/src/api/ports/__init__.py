@@ -66,6 +66,12 @@ from .pedagogical_rubric import (
     PedagogicalRubricRepository,
     PlatformSettingsRepository,
 )
+from .reference_material import (
+    GetReferenceMaterial,
+    ListReferenceMaterials,
+    ReferenceMaterialRepository,
+    ReferenceMaterialWithMeta,
+)
 from .unit_of_work import UnitOfWork, UnitOfWorkBuilder
 
 from .user import (
@@ -152,5 +158,9 @@ __all__ = (
     "ListPedagogicalRubrics",
     "PedagogicalRubricRepository",
     "PlatformSettingsRepository",
+    "GetReferenceMaterial",
+    "ListReferenceMaterials",
+    "ReferenceMaterialRepository",
+    "ReferenceMaterialWithMeta",
 )
 

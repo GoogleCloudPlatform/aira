@@ -173,15 +173,36 @@ class CloudStorage(ports.Storage):
         return response
 
     async def get_blob_content_type(self, path: str) -> str | None:
-        blob = self.client.bucket(self.storage_path).get_blob(path)
+        blob = await asyncio.to_thread(
+            self.client.bucket(self.storage_path).get_blob, path
+        )
         if blob is None:
             return None
         content_type: str | None = blob.content_type
         return content_type
 
     async def get_blob_size(self, path: str) -> int | None:
-        blob = self.client.bucket(self.storage_path).get_blob(path)
+        blob = await asyncio.to_thread(
+            self.client.bucket(self.storage_path).get_blob, path
+        )
         if blob is None:
             return None
         size: int | None = blob.size
         return size
+
+    async def delete_blob(self, path: str) -> None:
+        def _delete() -> None:
+            blob = self.client.bucket(self.storage_path).blob(path)
+            blob.delete()
+
+        await asyncio.to_thread(_delete)
+
+    async def read_blob_prefix(self, path: str, max_bytes: int = 8192) -> bytes:
+        safe_end = max(0, int(max_bytes) - 1)
+
+        def _read_range() -> bytes:
+            blob = self.client.bucket(self.storage_path).blob(path)
+            data: bytes = blob.download_as_bytes(start=0, end=safe_end)
+            return data
+
+        return await asyncio.to_thread(_read_range)

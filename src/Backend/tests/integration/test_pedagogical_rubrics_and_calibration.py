@@ -123,6 +123,16 @@ class _RecordingGenAI(ports.GenAI):
     async def generate_description(self, text: str) -> str:
         return "desc"
 
+    async def extract_text_from_media(
+        self,
+        *,
+        mime_type: str,
+        file_bytes: bytes,
+        language: typing.Any = None,
+    ) -> str:
+        del mime_type, file_bytes, language
+        return "ocr text"
+
 
 def _build_lightweight_app(fake_genai: ports.GenAI) -> fastapi.FastAPI:
     from api.dependencies import TracingModule
@@ -154,6 +164,13 @@ def _build_lightweight_app(fake_genai: ports.GenAI) -> fastapi.FastAPI:
 
             return get_default_rubric(grade, language)
 
+    class _StubGetRefMaterial(ports.GetReferenceMaterial):
+        async def __call__(
+            self, material_id: uuid.UUID
+        ) -> ports.ReferenceMaterialWithMeta | None:
+            del material_id
+            return None
+
     class _Module(injector.Module):
         @injector.multiprovider
         @injector.singleton
@@ -174,6 +191,11 @@ def _build_lightweight_app(fake_genai: ports.GenAI) -> fastapi.FastAPI:
         @injector.singleton
         def provide_pedagogical_rubric(self) -> ports.GetPedagogicalRubric:
             return _StubRubric()
+
+        @injector.provider
+        @injector.singleton
+        def provide_get_reference_material(self) -> ports.GetReferenceMaterial:
+            return _StubGetRefMaterial()
 
     container = injector.Injector((_Module(), TracingModule()))
     app = factory.create_app(container)

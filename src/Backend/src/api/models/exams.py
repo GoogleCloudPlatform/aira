@@ -4,6 +4,7 @@ Module for the groups model, aka classes.
 
 import datetime
 import enum
+import uuid
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql as psql
@@ -112,6 +113,12 @@ class Question(db.Base, db.DefaultColumns):
     formatted_data: Mapped[str] = mapped_column(sa.Text, nullable=False)
     order: Mapped[int] = mapped_column(sa.SmallInteger, nullable=False)
     answers: Mapped[db.ListDictJSON | None]
+    reference_material_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("reference_materials.id", ondelete="RESTRICT"),
+        index=True,
+        nullable=True,
+        default=None,
+    )
 
 
 class ExamUser(db.Base):

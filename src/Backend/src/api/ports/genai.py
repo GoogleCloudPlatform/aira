@@ -64,6 +64,7 @@ class GenAI(abc.ABC):
         block_questions: list[str] | None,
         question_theme: models.QuestionTheme | None = None,
         *,
+        reference_material_text: str | None = None,
         rubric: PedagogicalRubricData | None = None,
         language: SupportedLanguage = SupportedLanguage.PT_BR,
     ) -> str:
@@ -79,6 +80,7 @@ class GenAI(abc.ABC):
         tts_data: str,
         question_theme: models.QuestionTheme | None = None,
         *,
+        reference_material_text: str | None = None,
         rubric: PedagogicalRubricData | None = None,
         language: SupportedLanguage = SupportedLanguage.PT_BR,
     ) -> tuple[bool | None, str | None]:
@@ -124,5 +126,17 @@ class GenAI(abc.ABC):
     async def generate_description(self, text: str) -> str:
         """
         Generate a brief description/summary of the given document text.
+        """
+
+    @abc.abstractmethod
+    async def extract_text_from_media(
+        self,
+        *,
+        mime_type: str,
+        file_bytes: bytes,
+        language: SupportedLanguage = SupportedLanguage.PT_BR,
+    ) -> str:
+        """
+        Extract plain text via multimodal OCR from image or PDF inline bytes.
         """
 

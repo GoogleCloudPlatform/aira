@@ -8,7 +8,16 @@ import typing
 
 from api import db, ports
 
-from . import exam, group, organization, result, role, session_query, user
+from . import (
+    exam,
+    group,
+    organization,
+    reference_material,
+    result,
+    role,
+    session_query,
+    user,
+)
 
 
 # pylint: disable=too-many-instance-attributes
@@ -27,6 +36,7 @@ class UnitOfWorkBuilder(ports.UnitOfWorkBuilder):
         exam_repository: ports.ExamRepository | None = None,
         question_repository: ports.QuestionRepository | None = None,
         result_repository: ports.ResultRepository | None = None,
+        reference_material_repository: ports.ReferenceMaterialRepository | None = None,
     ) -> None:
         self.call_count = 0
         self.user_repository = user_repository or user.UserRepository()
@@ -41,6 +51,10 @@ class UnitOfWorkBuilder(ports.UnitOfWorkBuilder):
         self.exam_repository = exam_repository or exam.ExamRepository()
         self.question_repository = question_repository or exam.QuestionRepository()
         self.result_repository = result_repository or result.ResultRepository()
+        self.reference_material_repository = (
+            reference_material_repository
+            or reference_material.ReferenceMaterialRepository()
+        )
 
     async def _create(self) -> ports.UnitOfWork:
         self.call_count += 1
@@ -53,6 +67,7 @@ class UnitOfWorkBuilder(ports.UnitOfWorkBuilder):
             exam_repository=self.exam_repository,
             question_repository=self.question_repository,
             result_repository=self.result_repository,
+            reference_material_repository=self.reference_material_repository,
         )
 
 
@@ -71,6 +86,7 @@ class UnitOfWork(ports.UnitOfWork):
         exam_repository: ports.ExamRepository,
         question_repository: ports.QuestionRepository,
         result_repository: ports.ResultRepository,
+        reference_material_repository: ports.ReferenceMaterialRepository,
     ) -> None:
         self.user_repository = user_repository
         self.session_repository = session_repository
@@ -80,6 +96,7 @@ class UnitOfWork(ports.UnitOfWork):
         self.exam_repository = exam_repository
         self.question_repository = question_repository
         self.result_repository = result_repository
+        self.reference_material_repository = reference_material_repository
         self.closed = False
         self.committed = False
 

@@ -104,7 +104,7 @@ def test_alembic_revision_chain_remains_single_head() -> None:
     config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
     script_dir = ScriptDirectory.from_config(config)
 
-    assert script_dir.get_heads() == ["e4a7c2b91f30"]
+    assert script_dir.get_heads() == ["f1b8c3d4e5a6"]
 
     legacy_rev = script_dir.get_revision("818ae2edd204")
     assert legacy_rev is not None
@@ -117,6 +117,10 @@ def test_alembic_revision_chain_remains_single_head() -> None:
     rubrics_rev = script_dir.get_revision("e4a7c2b91f30")
     assert rubrics_rev is not None
     assert rubrics_rev.down_revision == "c9f4e2a1b7d3"
+
+    ref_materials_rev = script_dir.get_revision("f1b8c3d4e5a6")
+    assert ref_materials_rev is not None
+    assert ref_materials_rev.down_revision == "e4a7c2b91f30"
 
 
 def test_legacy_818ae2edd204_migration_is_noop() -> None:

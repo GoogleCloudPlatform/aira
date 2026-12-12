@@ -56,6 +56,13 @@ def _build_lightweight_processor_app(fake_genai: ports.GenAI) -> fastapi.FastAPI
 
             return get_default_rubric(grade, language)
 
+    class _StubGetRefMaterial(ports.GetReferenceMaterial):
+        async def __call__(
+            self, material_id: typing.Any
+        ) -> ports.ReferenceMaterialWithMeta | None:
+            del material_id
+            return None
+
     class _MinimalModule(injector.Module):
         @injector.multiprovider
         @injector.singleton
@@ -76,6 +83,11 @@ def _build_lightweight_processor_app(fake_genai: ports.GenAI) -> fastapi.FastAPI
         @injector.singleton
         def provide_pedagogical_rubric(self) -> ports.GetPedagogicalRubric:
             return _StubRubric()
+
+        @injector.provider
+        @injector.singleton
+        def provide_get_reference_material(self) -> ports.GetReferenceMaterial:
+            return _StubGetRefMaterial()
 
     container = injector.Injector((_MinimalModule(), TracingModule()))
     app = factory.create_app(container)
@@ -207,6 +219,7 @@ class _CharacterizationGenAI(ports.GenAI):
         block_questions: list[str] | None,
         question_theme: models.QuestionTheme | None = None,
         *,
+        reference_material_text: str | None = None,
         rubric: typing.Any = None,
         language: typing.Any = None,
     ) -> str:
@@ -216,6 +229,7 @@ class _CharacterizationGenAI(ports.GenAI):
             user_input,
             block_questions,
             question_theme,
+            reference_material_text,
             rubric,
             language,
         )
@@ -228,10 +242,19 @@ class _CharacterizationGenAI(ports.GenAI):
         tts_data: str,
         question_theme: models.QuestionTheme | None = None,
         *,
+        reference_material_text: str | None = None,
         rubric: typing.Any = None,
         language: typing.Any = None,
     ) -> tuple[bool | None, str | None]:
-        del question_type, text_data, tts_data, question_theme, rubric, language
+        del (
+            question_type,
+            text_data,
+            tts_data,
+            question_theme,
+            reference_material_text,
+            rubric,
+            language,
+        )
         return True, "ok"
 
     def get_exam_feedback(
@@ -264,6 +287,16 @@ class _CharacterizationGenAI(ports.GenAI):
     async def generate_description(self, text: str) -> str:
         del text
         return "description"
+
+    async def extract_text_from_media(
+        self,
+        *,
+        mime_type: str,
+        file_bytes: bytes,
+        language: typing.Any = None,
+    ) -> str:
+        del mime_type, file_bytes, language
+        return "ocr"
 
 
 @pytest.mark.asyncio

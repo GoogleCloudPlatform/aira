@@ -85,6 +85,13 @@ class MockStorage(ports.Storage):
     async def get_blob_size(self, path: str) -> int | None:
         return 100
 
+    async def delete_blob(self, path: str) -> None:
+        MockStorage.deleted_paths.append(path)
+
+    async def read_blob_prefix(self, path: str, max_bytes: int = 8192) -> bytes:
+        del path, max_bytes
+        return b"%PDF-1.4\n"
+
 
 class MockAnalyticalResult(ports.AnalyticalResult):
 
@@ -146,6 +153,8 @@ class MockGenAI(ports.GenAI):
         self.deleted_doc_ids = []
         self.exam_feedback_calls: list[list[typing.Any]] = []
         self.evaluate_test_calls: list[tuple[typing.Any, ...]] = []
+        self.generate_question_calls: list[dict[str, typing.Any]] = []
+        self.ocr_calls: list[tuple[str, int]] = []
         self.last_rubric: typing.Any = None
         self.last_language: typing.Any = None
 
@@ -198,14 +207,24 @@ class MockGenAI(ports.GenAI):
         question_type: models.QuestionType,
         text_data: str | None,
         user_input: str | None,
-        block_questions: list[str],
+        block_questions: list[str] | None,
         question_theme: models.QuestionTheme | None = None,
         *,
+        reference_material_text: str | None = None,
         rubric: typing.Any = None,
         language: typing.Any = None,
     ) -> str:
         self.last_rubric = rubric
         self.last_language = language
+        self.generate_question_calls.append(
+            {
+                "question_type": question_type,
+                "text_data": text_data,
+                "user_input": user_input,
+                "question_theme": question_theme,
+                "reference_material_text": reference_material_text,
+            }
+        )
         return "question"
 
     def evaluate_test(
@@ -215,13 +234,20 @@ class MockGenAI(ports.GenAI):
         tts_data: str,
         question_theme: models.QuestionTheme | None = None,
         *,
+        reference_material_text: str | None = None,
         rubric: typing.Any = None,
         language: typing.Any = None,
     ) -> tuple[bool, str]:
         self.last_rubric = rubric
         self.last_language = language
         self.evaluate_test_calls.append(
-            (question_type, text_data, tts_data, question_theme)
+            (
+                question_type,
+                text_data,
+                tts_data,
+                question_theme,
+                reference_material_text,
+            )
         )
         return True, "correct"
 
@@ -252,6 +278,17 @@ class MockGenAI(ports.GenAI):
 
     async def generate_description(self, text: str) -> str:
         return "Mocked AI description of the pedagogical file."
+
+    async def extract_text_from_media(
+        self,
+        *,
+        mime_type: str,
+        file_bytes: bytes,
+        language: typing.Any = None,
+    ) -> str:
+        del language
+        self.ocr_calls.append((mime_type, len(file_bytes)))
+        return "Mocked OCR extracted reference text."
 
 
 class TestGoogleModule(injector.Module):

@@ -27,6 +27,7 @@ from . import (
     user,
     knowledge_base,
     pedagogical_rubric,
+    reference_material,
 )
 
 
@@ -74,6 +75,7 @@ class UnitOfWork(abc.ABC):
     knowledge_base_repository: knowledge_base.KnowledgeBaseRepository
     pedagogical_rubric_repository: pedagogical_rubric.PedagogicalRubricRepository
     platform_settings_repository: pedagogical_rubric.PlatformSettingsRepository
+    reference_material_repository: reference_material.ReferenceMaterialRepository
 
     closed: bool
     _session: sqlalchemy_aio.AsyncSession

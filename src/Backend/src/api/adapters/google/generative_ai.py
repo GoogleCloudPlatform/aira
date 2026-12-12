@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import logging
 import math
@@ -23,6 +24,10 @@ from api.domain.pedagogical_rubrics import (
     PedagogicalRubricData,
     SupportedLanguage,
 )
+from api.domain.reference_materials import (
+    sanitize_extracted_text,
+    select_grounding_material,
+)
 from api.helpers import prompt_safety
 
 logger = logging.getLogger(__name__)
@@ -40,6 +45,7 @@ _BLOCKED_FINISH_REASONS: frozenset[str] = frozenset(
 )
 _VALID_THINKING_LEVELS: frozenset[str] = frozenset({"LOW", "MEDIUM", "HIGH", "XHIGH"})
 _VERTEX_HTTP_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
+_VERTEX_OCR_TIMEOUT = httpx.Timeout(connect=10.0, read=180.0, write=60.0, pool=10.0)
 _RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 503})
 _MAX_EMBED_RETRIES = 2
 _MAX_EMBED_BATCH = 250
@@ -335,10 +341,17 @@ def _post_vertex_json(
     url: str,
     payload: dict[str, typing.Any],
     action: str,
+    *,
+    timeout: httpx.Timeout | None = None,
 ) -> dict[str, typing.Any]:
     headers = auth_provider.auth_headers("POST", url)
     try:
-        response = http_client.post(url, json=payload, headers=headers)
+        if timeout is not None:
+            response = http_client.post(
+                url, json=payload, headers=headers, timeout=timeout
+            )
+        else:
+            response = http_client.post(url, json=payload, headers=headers)
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         raise _VertexAPIError(
@@ -564,6 +577,7 @@ class GenerativeAI(ports.GenAI):
         temperature: float | None = None,
         response_mime_type: str | None = None,
         response_schema: dict[str, typing.Any] | None = None,
+        timeout: httpx.Timeout | None = None,
     ) -> str:
         payload: dict[str, typing.Any] = {
             "systemInstruction": {"parts": [{"text": system_instruction}]},
@@ -597,6 +611,7 @@ class GenerativeAI(ports.GenAI):
             self._generate_url,
             payload,
             "generateContent",
+            timeout=timeout,
         )
         return _extract_candidate_text(data)
 
@@ -915,12 +930,14 @@ class GenerativeAI(ports.GenAI):
         block_questions: list[str] | None,
         question_theme: models.QuestionTheme | None = None,
         *,
+        reference_material_text: str | None = None,
         rubric: PedagogicalRubricData | None = None,
         language: SupportedLanguage = SupportedLanguage.PT_BR,
     ) -> str:
         resolved_type = _coerce_question_type(question_type)
         resolved_theme = _coerce_question_theme(question_theme)
         relevant_chunks: list[str] = []
+        reference_max_length = prompt_safety.MAX_REFERENCE_MATERIAL_LENGTH
         match resolved_type:
             case models.QuestionType.UNDERSTANDING_CHECK:
                 base_instruction = self._get_understanding_check_query(
@@ -932,13 +949,26 @@ class GenerativeAI(ports.GenAI):
             case models.QuestionType.SHORT_EXPLANATIONS:
                 base_instruction = self._get_short_explanation_query()
             case models.QuestionType.SPECIFIC_KNOWLEDGE:
-                if resolved_theme is None or resolved_theme not in THEMES_DICT:
+                if reference_material_text and reference_material_text.strip():
+                    selected_material = select_grounding_material(
+                        reference_material_text,
+                        user_input,
+                        max_chars=prompt_safety.MAX_DYNAMIC_REFERENCE_MATERIAL_LENGTH,
+                    )
+                    relevant_chunks.append(selected_material)
+                    reference_max_length = (
+                        prompt_safety.MAX_DYNAMIC_REFERENCE_MATERIAL_LENGTH
+                    )
+                elif resolved_theme is not None and resolved_theme in THEMES_DICT:
+                    collection_name = THEMES_DICT[resolved_theme]
+                    relevant_chunks.extend(
+                        self._process_collection(collection_name, user_input)
+                    )
+                else:
                     raise errors.NotFound(str(question_theme))
-                collection_name = THEMES_DICT[resolved_theme]
-                relevant_chunks.extend(
-                    self._process_collection(collection_name, user_input)
+                base_instruction = self._get_themed_short_explanation_query(
+                    has_user_input=bool(user_input and user_input.strip())
                 )
-                base_instruction = self._get_themed_short_explanation_query()
             case _:
                 raise errors.NotFound(str(question_type))
 
@@ -961,7 +991,7 @@ class GenerativeAI(ports.GenAI):
                     "text": prompt_safety.wrap_untrusted_xml(
                         "reference_material",
                         "\n\n".join(relevant_chunks),
-                        max_length=prompt_safety.MAX_REFERENCE_MATERIAL_LENGTH,
+                        max_length=reference_max_length,
                     )
                 }
             )
@@ -1009,6 +1039,8 @@ class GenerativeAI(ports.GenAI):
         resolved_type: models.QuestionType,
         resolved_theme: models.QuestionTheme | None,
         raw_theme: models.QuestionTheme | str | None,
+        *,
+        has_reference_material_text: bool = False,
     ) -> str:
         match resolved_type:
             case models.QuestionType.UNDERSTANDING_CHECK:
@@ -1018,7 +1050,9 @@ class GenerativeAI(ports.GenAI):
             case models.QuestionType.SHORT_EXPLANATIONS:
                 return self._evaluate_short_explanations()
             case models.QuestionType.SPECIFIC_KNOWLEDGE:
-                if resolved_theme is None or resolved_theme not in THEMES_DICT:
+                if not has_reference_material_text and (
+                    resolved_theme is None or resolved_theme not in THEMES_DICT
+                ):
                     raise errors.NotFound(str(raw_theme))
                 return self._evaluate_themed_short_explanations()
             case _:
@@ -1029,6 +1063,8 @@ class GenerativeAI(ports.GenAI):
         question_text: str,
         raw_tts: str,
         relevant_chunks: list[str],
+        *,
+        reference_max_length: int = prompt_safety.MAX_REFERENCE_MATERIAL_LENGTH,
     ) -> list[dict[str, typing.Any]]:
         user_parts: list[dict[str, typing.Any]] = []
         if relevant_chunks:
@@ -1037,7 +1073,7 @@ class GenerativeAI(ports.GenAI):
                     "text": prompt_safety.wrap_untrusted_xml(
                         "reference_material",
                         "\n\n".join(relevant_chunks),
-                        max_length=prompt_safety.MAX_REFERENCE_MATERIAL_LENGTH,
+                        max_length=reference_max_length,
                     )
                 }
             )
@@ -1061,6 +1097,7 @@ class GenerativeAI(ports.GenAI):
         retry_attempt: int = 0,
         question_theme: models.QuestionTheme | None = None,
         *,
+        reference_material_text: str | None = None,
         rubric: PedagogicalRubricData | None = None,
         language: SupportedLanguage = SupportedLanguage.PT_BR,
     ) -> tuple[bool | None, str | None]:
@@ -1071,11 +1108,15 @@ class GenerativeAI(ports.GenAI):
         resolved_theme = _coerce_question_theme(question_theme)
         question_text = prompt_safety.normalize_text_data(text_data)
         raw_tts = tts_data if isinstance(tts_data, str) else ""
+        has_dynamic_material = bool(
+            reference_material_text and reference_material_text.strip()
+        )
 
         eval_task_rubric = self._resolve_evaluation_rubric(
             resolved_type,
             resolved_theme,
             question_theme,
+            has_reference_material_text=has_dynamic_material,
         )
 
         # Deterministic pre-check: reject overt prompt-injection / XSS payloads before calling Gemini.
@@ -1086,13 +1127,23 @@ class GenerativeAI(ports.GenAI):
             return (False, prompt_safety.get_injection_fallback(language.value))
 
         relevant_chunks: list[str] = []
-        if (
-            resolved_type == models.QuestionType.SPECIFIC_KNOWLEDGE
-            and resolved_theme is not None
-        ):
-            relevant_chunks.extend(
-                self._process_collection(THEMES_DICT[resolved_theme])
-            )
+        reference_max_length = prompt_safety.MAX_REFERENCE_MATERIAL_LENGTH
+        if resolved_type == models.QuestionType.SPECIFIC_KNOWLEDGE:
+            if has_dynamic_material and reference_material_text is not None:
+                relevant_chunks.append(
+                    select_grounding_material(
+                        reference_material_text,
+                        question_text,
+                        max_chars=prompt_safety.MAX_DYNAMIC_REFERENCE_MATERIAL_LENGTH,
+                    )
+                )
+                reference_max_length = (
+                    prompt_safety.MAX_DYNAMIC_REFERENCE_MATERIAL_LENGTH
+                )
+            elif resolved_theme is not None:
+                relevant_chunks.extend(
+                    self._process_collection(THEMES_DICT[resolved_theme])
+                )
 
         lang_label = _language_display(language)
         system_instruction = (
@@ -1119,6 +1170,7 @@ class GenerativeAI(ports.GenAI):
             question_text,
             raw_tts,
             relevant_chunks,
+            reference_max_length=reference_max_length,
         )
         if rubric is not None:
             eval_parts.append(
@@ -1392,10 +1444,15 @@ class GenerativeAI(ports.GenAI):
         )
 
     @staticmethod
-    def _get_themed_short_explanation_query() -> str:
+    def _get_themed_short_explanation_query(*, has_user_input: bool = True) -> str:
+        topic_clause = (
+            "direcionada pelo foco indicado em <topic_input>, "
+            if has_user_input
+            else ""
+        )
         return (
             "Gere uma situação-problema adequada ao nível escolar indicado em <pedagogical_rubric> "
-            "baseada no tema em <topic_input> utilizando exclusivamente o conteúdo fornecido em <reference_material>. "
+            f"{topic_clause}utilizando exclusivamente o conteúdo fornecido em <reference_material>. "
             "Requisitos: curta, clara e objetiva; exigir explicação concisa como resposta verbal; "
             "estimular o pensamento crítico; contextualizada para resposta natural."
         )
@@ -1421,8 +1478,12 @@ class GenerativeAI(ports.GenAI):
     @staticmethod
     def _evaluate_themed_short_explanations() -> str:
         return (
-            "Avalie a resposta do estudante para a situação-problema proposta utilizando "
-            "o conteúdo de referência em <reference_material>."
+            "Avalie a resposta do estudante para a situação-problema proposta de forma "
+            "estritamente fundamentada no conteúdo de referência em <reference_material>. "
+            "Fatos e conceitos na resposta devem estar alinhados ao material fornecido "
+            "(respostas que contradigam ou não encontrem suporte no material devem ser marcadas "
+            "como incorretas com feedback orientativo baseado no material), tolerando pequenos "
+            "erros de transcrição de Speech-to-Text e paráfrases adequadas à faixa etária."
         )
 
     def _load_txt_to_chroma(self, collection_name, chunk_size=2000):
@@ -1587,4 +1648,43 @@ class GenerativeAI(ports.GenAI):
             response_text,
             max_length=1000,
         )
+
+    async def extract_text_from_media(
+        self,
+        *,
+        mime_type: str,
+        file_bytes: bytes,
+        language: SupportedLanguage = SupportedLanguage.PT_BR,
+    ) -> str:
+        """Run Vertex AI Gemini multimodal OCR via inlineData on images or PDF batches."""
+        if not file_bytes:
+            return ""
+        lang_label = _language_display(language)
+        system_instruction = (
+            "Extraia fielmente todo o texto legível do documento ou imagem anexado "
+            "(OCR literal). Preserve parágrafos, títulos e valores numéricos no idioma "
+            f"original do material (referência da plataforma: {lang_label}). "
+            "Não resuma, não invente conteúdo, não adicione comentários nem formatação HTML/markdown. "
+            "Retorne apenas o texto puro extraído.\n\n"
+            f"{_DATA_ONLY_POLICY}"
+        )
+        encoded = base64.b64encode(file_bytes).decode("ascii")
+        user_parts: list[dict[str, typing.Any]] = [
+            {
+                "inlineData": {
+                    "mimeType": mime_type,
+                    "data": encoded,
+                }
+            },
+            {"text": "Extraia todo o texto legível deste arquivo como texto puro."},
+        ]
+        raw_text = await asyncio.to_thread(
+            self._generate_content,
+            system_instruction=system_instruction,
+            user_parts=user_parts,
+            max_output_tokens=_MAX_OUTPUT_TOKENS_CEILING,
+            temperature=0.0,
+            timeout=_VERTEX_OCR_TIMEOUT,
+        )
+        return sanitize_extracted_text(raw_text)
 

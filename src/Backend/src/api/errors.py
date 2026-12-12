@@ -304,3 +304,130 @@ class GradeWithoutGroups(BaseError):
             "message": "There are no classes associated with the selected grade.",
             "code": "grade_without_groups",
         }
+
+
+class ReferenceMaterialNotFound(BaseError):
+    """Error raised when a reference material does not exist."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 404,
+            "message": "Reference material was not found.",
+            "code": "reference_material_not_found",
+        }
+
+
+class ReferenceMaterialRequired(BaseError):
+    """Error raised when a Specific Knowledge question lacks a reference material."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 422,
+            "message": "A ready reference material is required for Specific Knowledge questions.",
+            "code": "reference_material_required",
+        }
+
+
+class ReferenceMaterialNotReady(BaseError):
+    """Error raised when a referenced material is not yet ready."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 422,
+            "message": "The selected reference material is not ready yet.",
+            "code": "reference_material_not_ready",
+        }
+
+
+class ReferenceMaterialArchived(BaseError):
+    """Error raised when attaching an archived reference material to a new question."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 422,
+            "message": "Archived reference materials cannot be attached to new questions.",
+            "code": "reference_material_archived",
+        }
+
+
+class ReferenceMaterialInUse(BaseError):
+    """Error raised when hard-deleting a material still referenced by questions."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 409,
+            "message": (
+                "This reference material is used by existing assessments and cannot "
+                "be deleted. Archive it instead."
+            ),
+            "code": "reference_material_in_use",
+        }
+
+
+class ReferenceMaterialLocked(BaseError):
+    """Error raised when editing content of a material used by a started exam."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 409,
+            "message": (
+                "Content cannot be edited because a referencing assessment has "
+                "already started."
+            ),
+            "code": "reference_material_locked",
+        }
+
+
+class ReferenceMaterialInvalidForQuestionType(BaseError):
+    """Error raised when attaching a reference material to a non-Specific Knowledge question."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 422,
+            "message": "Reference materials can only be attached to Specific Knowledge questions.",
+            "code": "reference_material_invalid_for_question_type",
+        }
+
+
+class UnsupportedReferenceMaterialFormat(BaseError):
+    """Error raised when uploading an unsupported file extension or MIME type."""
+
+    def __init__(self, detail: str | None = None) -> None:
+        self.output = {
+            "status_code": 400,
+            "message": detail or "Unsupported reference material file format.",
+            "code": "unsupported_reference_material_format",
+        }
+
+
+class ReferenceMaterialTooLarge(BaseError):
+    """Error raised when an uploaded file exceeds its per-format size limit."""
+
+    def __init__(self, detail: str | None = None) -> None:
+        self.output = {
+            "status_code": 400,
+            "message": detail or "Reference material file exceeds the maximum allowed size.",
+            "code": "reference_material_too_large",
+        }
+
+
+class ReferenceMaterialExtractionError(BaseError):
+    """Error raised when extracting text from an uploaded file fails."""
+
+    def __init__(self, detail: str | None = None) -> None:
+        self.output = {
+            "status_code": 422,
+            "message": detail or "Failed to extract text from the uploaded file.",
+            "code": "reference_material_extraction_error",
+        }
+
+
+class ReferenceMaterialInvalidState(BaseError):
+    """Error raised when an action is not valid for the material's current status."""
+
+    def __init__(self, detail: str | None = None) -> None:
+        self.output = {
+            "status_code": 409,
+            "message": detail or "Action is not allowed for the current material state.",
+            "code": "reference_material_invalid_state",
+        }
