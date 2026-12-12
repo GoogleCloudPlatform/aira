@@ -40,7 +40,8 @@ async def create_shift(
 ```
 
 - Wiring order for a new feature: model → Alembic migration → port → SQLAlchemy adapter → `UnitOfWork` → `dependencies.py` → router → `factory.py`.
-- Reads use `List*`/`Get*` query ports (`SessionFactory`); writes use `uow_builder()` with explicit `await uow.commit()` (call `uow.merge(obj)` for objects loaded in another session).
+- Reads use `List*`/`Get*` query ports (`SessionFactory`); writes use `uow_builder()` with explicit `await uow.commit()` (call `uow.merge(obj)` for objects loaded in another session). Never run `SessionFactory` lookups inside an open `UnitOfWork` block (protects the 4-connection DB pool).
+- Declare static FastAPI routes (e.g. `/settings`) before dynamic path parameters (`/{grade}`).
 - Use `fastapi_injector.Injected(...)` for DI bindings; reserve `fastapi.Depends(...)` for FastAPI helpers.
 - Raise `errors.BaseError` subclasses (`middleware.py` serializes them).
 - Pydantic v1 only: `.dict()`, `from_orm()`, `class Config: orm_mode = True`.
@@ -48,8 +49,9 @@ async def create_shift(
 
 ## Frontend Conventions
 - `@/*` maps to `src/*`. App routes live under `src/app/[locale]/(auth|signed)/` (`localePrefix: 'always'` in `src/middleware.ts`). Use Next 15 async APIs (`await params`, `await cookies()`).
-- HTTP goes through `src/api/api.ts` and `src/services/*.ts`. Note: `api.ts` resolves `undefined` (does not throw) on a 401 retry or a 404.
-- Add new i18n keys to **all 3 locales** (`en-US`, `pt-BR`, `es-ES`); message files are registered in `src/libs/i18n/i18n-config.ts`.
+- HTTP goes through `src/api/api.ts` and `src/services/*.ts`. Note: `api.ts` refreshes tokens once on `401` (`_retry` loop guard, excluding `ENDPOINT_AUTH_TOKEN`) and returns the retried `AxiosResponse`, while `404` (except `ENDPOINT_AUTH_REFRESH`) resolves `undefined` without throwing.
+- Add new i18n keys to **all 3 locales** (`en-US`, `pt-BR`, `es-ES`); message files are registered in `src/libs/i18n/i18n-config.ts`. Keep Zod `FormMessage` keys in `toast.json` parameterless (no `{...}` placeholders).
+- Exam authoring is grade-first: select `grade` from canonical 12-item `ENUM_GRADE_OPTIONS` (`'3º Ano'`, not `'3ª Ano'`) before adding questions or invoking AI generators. `tests/pedagogical-rubrics-i18n.test.cjs` guards 3-locale parity, `api.ts` retry behavior, and Backend↔Frontend rubric schema alignment.
 - ESLint enforces **4-space indent** (`.eslintrc.json`). Keep the `@radix-ui` `pnpm.overrides` in `package.json` — `tests/radix-react19-ref.test.cjs` guards React 19 `element.ref` compatibility.
 - `NEXT_PUBLIC_*` env vars are inlined at Docker build time (`Dockerfile` `ARG`s in `cloudbuild.yaml`), not just Cloud Run runtime.
 
@@ -57,7 +59,8 @@ async def create_shift(
 - **Env var prefixes**: Backend reads only `_`-prefixed keys from `.env` + environment (`_PROJECT_ID` → `settings["project_id"]`; template: `src/Backend/env.example`). Agent prefers unprefixed names, and `AUTH_*` vars are unprefixed only.
 - **`_ENV=local` is not offline**: `InternetlessModule` only replaces Secret Manager with an in-memory stub; every other GCP adapter still hits live services (`env.example` defaults to `dev`). Outside `_ENV=prd`, Firebase/STT fall back to `_GCP_STORAGE_CREDENTIALS`; in `prd`, Vertex AI uses ADC.
 - **Entrypoint & admin bootstrap**: Entrypoint is `api.asgi:app` (not `main:app`). It runs `alembic upgrade head` on startup (logging warnings instead of failing) and runs idempotent admin bootstrap (`helpers/admin_bootstrap.py`) when `_INITIAL_ADMIN_EMAIL` and `_INITIAL_ADMIN_PASSWORD` (12–72 UTF-8 bytes) are set together.
-- **Migrations & ignore files**: Ignore the stale root `src/Backend/{versions/,env.py,script.py.mako}` — live revisions live in `migrations/versions/`. Keep `/versions/` anchored with a leading `/` in `.dockerignore` and `.gcloudignore` so `migrations/versions/` is not excluded from builds.
+- **Migrations & ignore files**: Ignore the stale root `src/Backend/{versions/,env.py,script.py.mako}` — live revisions live in `migrations/versions/`. Keep `/versions/` anchored with a leading `/` in `.dockerignore` and `.gcloudignore` so `migrations/versions/` is not excluded from builds. Reuse existing Postgres ENUMs (e.g. `"grades"`) with `create_type=False` (never drop them on downgrade), and update the pinned single-head revision in `tests/integration/test_no_default_admin_credentials.py` (`e4a7c2b91f30`) when adding a migration.
+- **Pedagogical rubrics & global idiom**: Static 12-grade × 3-idiom defaults (`api/domain/pedagogical_rubrics.py`) are overlaid by sparse DB rows in `pedagogical_rubrics` and singleton `platform_settings.default_language` (`pt-BR` default; supports `pt-BR`, `en-US`, `es-ES`). All 4 `/api/v1/processor/generate_*` endpoints require `grade: models.Grades` (`422` if omitted/invalid). `SpeechToTextV2` / `SpeechToTextV2Chirp` validate `language` against `SupportedLanguage` and cache recognizers by `(project_id, region, language, model_type)` (matching both `model` and `language_codes` — never reuse a `pt-BR` recognizer for `en-US`/`es-ES`); `espeak` voices map `pt-BR→pt-br`, `en-US→en-us`, `es-ES→es`.
 - **Backend tests**: `pyproject.toml` sets `asyncio_mode = "strict"` (mark async tests with `@pytest.mark.asyncio`). `tests/conftest.py` drops/recreates the schema once per session with no per-test rollback (use UUIDs to avoid collisions), falls back to a hardcoded `localhost:5432` URI when `_DATABASE_TEST_URI` (`:5433`) is unset, and authenticates `client` as `admin` (use `unauthenticated_client` for auth tests).
 - **DB pool & STT quotas**: Cloud SQL is `db-f1-micro` (25 max connections) — keep Gunicorn workers (`2`), `_DB_POOL_SIZE=2` / `_DB_MAX_OVERFLOW=2`, and Cloud Run `--max-instances=2` bounded unless Cloud SQL is resized. `SpeechToTextV2` uses the default `global` endpoint and caches recognizer names in memory to avoid STT v2 RPM quota exhaustion.
 - **Gemini 4 & STT upgrade flag**: `_ENABLE_GEMINI_4_UPGRADE` (Backend) / `ENABLE_GEMINI_4_UPGRADE` (Agent) default to `false` in code (legacy `gemini-2.5-flash`/`us-central1` + `chirp`/`us-central1` + Agent `gemini-3.5-flash`) and are set to `true` in deployment configs (`cloudbuild.yaml`, `env.example`, `docker-compose.yaml`, `deploy.py.example`) to activate `gemini-4-hydrogen` (`global`), `gemini-embedding-001` (`us-central1`, 1 instance/request), and `chirp_3` (`us`). Backend calls Vertex AI v1 REST directly via `httpx` + `google-auth` (no `google-cloud-aiplatform`).
@@ -70,7 +73,7 @@ Before touching auth, routes, uploads, imports/exports, LLM prompts, or logging,
 - Guard every route with `Security(auth.get_token, scopes=[...])` and enforce object-level ownership/scope checks (no IDOR); Pub/Sub and scheduler routes verify OIDC and fail closed.
 - No public signup, no hardcoded default admin credentials, no `looker-sdk` (Looker embed signing fails closed without `_LOOKER_HOST`, `_LOOKER_SECRET`, and `_LOOKER_ALLOWED_DASHBOARD_IDS`).
 - Signed URLs, batch imports, and CSV exports must enforce bucket/path allow-lists and neutralize CSV formula cells.
-- LLM prompts use `system_instruction` + XML-escaped user content (`helpers/prompt_safety.py`). Never log PII or secrets.
+- LLM prompts use `system_instruction` + XML-escaped user content (`helpers/prompt_safety.py`, with localized fallbacks for `pt-BR`/`en-US`/`es-ES`), keep `<pedagogical_rubric>` subordinate to data-only policy, and reject active HTML/prompt-injection payloads (`422`) on rubric writes. Never log PII or secrets.
 - Every Agent tool must call `db_auth.authenticate_tool_context`.
 
 ## Boundaries
