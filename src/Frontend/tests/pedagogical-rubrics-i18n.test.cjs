@@ -704,3 +704,78 @@ test("frontend reference-materials service and interfaces match Backend Pydantic
         "interfaces/reference-material.ts must not use stale field name file_size"
     );
 });
+
+
+test("every QuestionType including specific_knowledge has 3-locale i18n keys in preview, form, and text-editor", () => {
+    const allQuestionTypes = [
+        "words",
+        "complex_words",
+        "phrases",
+        "multiple_choice",
+        "logical_situations",
+        "understanding_check",
+        "short_explanations",
+        "specific_knowledge",
+    ];
+    const openQuestionTypes = [
+        "logical_situations",
+        "understanding_check",
+        "short_explanations",
+        "specific_knowledge",
+    ];
+
+    for (const locale of LOCALES) {
+        const previewBundle = require(path.join(i18nRoot, locale, "preview.json"));
+        const formBundle = require(path.join(i18nRoot, locale, "form.json"));
+        const editorBundle = require(path.join(i18nRoot, locale, "text-editor.json"));
+
+        for (const qType of allQuestionTypes) {
+            const previewVal = readNested(previewBundle, `preview.questions.${qType}`);
+            assert.equal(
+                typeof previewVal,
+                "string",
+                `${locale}/preview.json missing preview.questions.${qType}`
+            );
+            assert.ok(previewVal.trim().length > 0);
+
+            const formVal = readNested(formBundle, `form.exam.${qType}`);
+            assert.equal(
+                typeof formVal,
+                "string",
+                `${locale}/form.json missing form.exam.${qType}`
+            );
+            assert.ok(formVal.trim().length > 0);
+
+            const editorVal = readNested(editorBundle, `text-editor.editor.${qType}`);
+            assert.equal(
+                typeof editorVal,
+                "string",
+                `${locale}/text-editor.json missing text-editor.editor.${qType}`
+            );
+            assert.ok(editorVal.trim().length > 0);
+
+            const inputVal = readNested(editorBundle, `text-editor.input.${qType}`);
+            assert.equal(
+                typeof inputVal,
+                "string",
+                `${locale}/text-editor.json missing text-editor.input.${qType}`
+            );
+            assert.ok(inputVal.trim().length > 0);
+        }
+
+        for (const section of ["create", "edit", "preview"]) {
+            for (const qType of openQuestionTypes) {
+                const nestedVal = readNested(
+                    formBundle,
+                    `form.exam.${section}.${qType}`
+                );
+                assert.equal(
+                    typeof nestedVal,
+                    "string",
+                    `${locale}/form.json missing form.exam.${section}.${qType}`
+                );
+                assert.ok(nestedVal.trim().length > 0);
+            }
+        }
+    }
+});

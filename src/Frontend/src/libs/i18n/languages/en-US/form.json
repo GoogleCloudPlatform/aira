@@ -349,13 +349,15 @@
                 "question_type": "Question Type",
                 "logical_situations": "Logical Situation",
                 "understanding_check": "Understanding Check",
-                "short_explanations": "Short Explanation"
+                "short_explanations": "Short Explanation",
+                "specific_knowledge": "Specific Knowledge"
             },
             "edit": {
                 "question_type": "Question Type",
                 "logical_situations": "Logical Situation",
                 "understanding_check": "Understanding Check",
                 "short_explanations": "Short Explanation",
+                "specific_knowledge": "Specific Knowledge",
                 "title": "Edit Assessment",
                 "subtitle": "Update the fields below to edit the assessment information. Check all data and make the necessary changes before saving.",
                 "id": "ID",
@@ -378,6 +380,7 @@
                 "logical_situations": "Logical Situation",
                 "understanding_check": "Understanding Check",
                 "short_explanations": "Short Explanation",
+                "specific_knowledge": "Specific Knowledge",
                 "title": "Preview Assessment",
                 "subtitle": "Click on each question below to view them, or click on Preview to see how the questions will be displayed to students during the assessment"
             }

@@ -349,13 +349,15 @@
                 "question_type": "Tipo de Questão",
                 "logical_situations": "Situação Lógica",
                 "understanding_check": "Validação de Entendimento",
-                "short_explanations": "Explicação Curta"
+                "short_explanations": "Explicação Curta",
+                "specific_knowledge": "Conhecimentos Específicos"
             },
             "edit": {
                 "question_type": "Tipo de Questão",
                 "logical_situations": "Situação Lógica",
                 "understanding_check": "Validação de Entendimento",
                 "short_explanations": "Explicação Curta",
+                "specific_knowledge": "Conhecimentos Específicos",
                 "title": "Editar Avaliação",
                 "subtitle": "Atualize os campos abaixo para editar as informações da avaliação. Verifique todos os dados e faça as modificações necessárias antes de salvar.",
                 "id": "ID",
@@ -378,6 +380,7 @@
                 "logical_situations": "Situação Lógica",
                 "understanding_check": "Validação de Entendimento",
                 "short_explanations": "Explicação Curta",
+                "specific_knowledge": "Conhecimentos Específicos",
                 "title": "Visualizar Avaliação",
                 "subtitle": "Clique em cada uma das questões abaixo para visualiza-las, ou clique em Prévia para visualizar como as questões serão exibidas para os estudantes durante a avaliação"
             }
