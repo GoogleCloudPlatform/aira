@@ -7,8 +7,28 @@ import ffmpeg
 import pypdf
 
 from api import dependencies, models, ports, typings
+from api.domain import intervention_plans as intervention_domain
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_pdf_pages_sync(local_path: str) -> tuple[str, list[tuple[int, str]]]:
+    """Extract 1-based page text from PDF via pypdf (runs inside threadpool)."""
+    reader = pypdf.PdfReader(local_path)
+    if reader.is_encrypted:
+        try:
+            if not reader.decrypt(""):
+                return "", []
+        except Exception:
+            return "", []
+    pages: list[tuple[int, str]] = []
+    text_pages: list[str] = []
+    for page_num, page in enumerate(reader.pages, start=1):
+        raw = (page.extract_text() or "").replace("\x00", "")
+        text_pages.append(raw)
+        if raw.strip():
+            pages.append((page_num, raw))
+    return "\n".join(text_pages), pages
 
 
 class KBProcessorService:
@@ -60,14 +80,13 @@ class KBProcessorService:
 
             # 2. Extract Text / Transcribe
             extracted_text = ""
+            extracted_pages: list[tuple[int, str]] = []
 
             if content_type == "application/pdf":
-                # PDF Text Extraction
-                reader = pypdf.PdfReader(local_path)
-                text_pages = []
-                for page in reader.pages:
-                    text_pages.append(page.extract_text() or "")
-                extracted_text = "\n".join(text_pages)
+                # Page-aware PDF text extraction offloaded from event loop
+                extracted_text, extracted_pages = await asyncio.to_thread(
+                    _extract_pdf_pages_sync, local_path
+                )
 
             elif content_type.startswith(
                 ("audio/", "video/")
@@ -192,7 +211,50 @@ class KBProcessorService:
                     kb_file.indexing_status = "completed"  # set to complete since not configured
                     await uow.commit()
 
-            # 5. Extract vectors and save them in Vector Search
+            # 5. Persist durable PostgreSQL chunks (+ bounded embeddings) and Vector Search
+            chunk_drafts = (
+                intervention_domain.chunk_kb_pages(
+                    extracted_pages,
+                    max_chunks=intervention_domain.MAX_CHUNKS_PER_KB_FILE,
+                )
+                if extracted_pages
+                else intervention_domain.chunk_kb_legacy_text(
+                    extracted_text,
+                    max_chunks=intervention_domain.MAX_CHUNKS_PER_KB_FILE,
+                )
+            )
+            chunk_models: list[models.KnowledgeBaseChunk] = []
+            for draft in chunk_drafts:
+                emb_vec: list[float] | None = None
+                emb_model: str | None = None
+                if draft.chunk_index < intervention_domain.MAX_EMBEDDED_CHUNKS_PER_KB_FILE:
+                    try:
+                        emb_vec, emb_model = await asyncio.to_thread(
+                            self.gen_ai.embed_text,
+                            draft.content,
+                            task_type="RETRIEVAL_DOCUMENT",
+                            timeout_seconds=15.0,
+                            max_retries=1,
+                        )
+                    except Exception as emb_err:
+                        logger.warning(
+                            "KB chunk embedding failed for %s#%d (%s); storing lexical chunk.",
+                            file_id,
+                            draft.chunk_index,
+                            type(emb_err).__name__,
+                        )
+                chunk_models.append(
+                    models.KnowledgeBaseChunk(
+                        kb_file_id=file_id,
+                        chunk_index=draft.chunk_index,
+                        excerpt_locator=draft.excerpt_locator,
+                        content=draft.content,
+                        page_number=draft.page_number,
+                        embedding=emb_vec,
+                        embedding_model=emb_model,
+                    )
+                )
+
             if extracted_text:
                 await self.gen_ai.index_document(
                     doc_id=str(file_id),
@@ -202,23 +264,22 @@ class KBProcessorService:
                         "content_type": content_type,
                     },
                 )
-                async with self.uow_builder() as uow:
-                    kb_file = await uow.knowledge_base_repository.get(file_id)
-                    if not kb_file:
-                        logger.warning(f"KnowledgeBaseFile {file_id} was deleted concurrently. Stopping.")
-                        return
-                    kb_file.vector_status = "completed"
-                    kb_file.status = "completed"
-                    await uow.commit()
-            else:
-                async with self.uow_builder() as uow:
-                    kb_file = await uow.knowledge_base_repository.get(file_id)
-                    if not kb_file:
-                        logger.warning(f"KnowledgeBaseFile {file_id} was deleted concurrently. Stopping.")
-                        return
-                    kb_file.vector_status = "completed"  # complete empty vectors
-                    kb_file.status = "completed"
-                    await uow.commit()
+
+            async with self.uow_builder() as uow:
+                kb_file = await uow.knowledge_base_repository.get(file_id)
+                if not kb_file:
+                    logger.warning(
+                        f"KnowledgeBaseFile {file_id} was deleted concurrently. Stopping."
+                    )
+                    return
+                kb_chunk_repo = getattr(uow, "kb_chunk_repository", None)
+                if kb_chunk_repo is not None:
+                    await kb_chunk_repo.delete_by_file_id(file_id)
+                    if chunk_models:
+                        await kb_chunk_repo.create_many(chunk_models)
+                kb_file.vector_status = "completed"
+                kb_file.status = "completed"
+                await uow.commit()
 
         except Exception as err:
             logger.exception(f"Error processing knowledge base file {file_id}: {err}")

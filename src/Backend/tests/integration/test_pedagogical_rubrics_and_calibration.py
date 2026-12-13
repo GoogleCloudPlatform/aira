@@ -133,6 +133,37 @@ class _RecordingGenAI(ports.GenAI):
         del mime_type, file_bytes, language
         return "ocr text"
 
+    def embed_text(
+        self,
+        text: str,
+        *,
+        task_type: str | None = None,
+        timeout_seconds: float | None = None,
+        max_retries: int | None = None,
+    ) -> tuple[list[float], str]:
+        del text, task_type, timeout_seconds, max_retries
+        return [0.1, 0.2], "gemini-embedding-001"
+
+    def generate_intervention_plan(
+        self,
+        *,
+        deficit_prompt_text: str,
+        caed_context_text: str,
+        kb_excerpts_text: str,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
+        timeout_seconds: float | None = None,
+    ) -> tuple[dict[str, typing.Any], str]:
+        del (
+            deficit_prompt_text,
+            caed_context_text,
+            kb_excerpts_text,
+            rubric,
+            language,
+            timeout_seconds,
+        )
+        return {}, "gemini-4-hydrogen"
+
 
 def _build_lightweight_app(fake_genai: ports.GenAI) -> fastapi.FastAPI:
     from api.dependencies import TracingModule

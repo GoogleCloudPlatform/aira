@@ -298,6 +298,37 @@ class _CharacterizationGenAI(ports.GenAI):
         del mime_type, file_bytes, language
         return "ocr"
 
+    def embed_text(
+        self,
+        text: str,
+        *,
+        task_type: str | None = None,
+        timeout_seconds: float | None = None,
+        max_retries: int | None = None,
+    ) -> tuple[list[float], str]:
+        del text, task_type, timeout_seconds, max_retries
+        return [0.1, 0.2], "gemini-embedding-001"
+
+    def generate_intervention_plan(
+        self,
+        *,
+        deficit_prompt_text: str,
+        caed_context_text: str,
+        kb_excerpts_text: str,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
+        timeout_seconds: float | None = None,
+    ) -> tuple[dict[str, typing.Any], str]:
+        del (
+            deficit_prompt_text,
+            caed_context_text,
+            kb_excerpts_text,
+            rubric,
+            language,
+            timeout_seconds,
+        )
+        return {}, "gemini-4-hydrogen"
+
 
 @pytest.mark.asyncio
 async def test_characterization_processor_genai_endpoints_contract() -> None:

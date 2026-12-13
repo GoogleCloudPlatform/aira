@@ -1218,6 +1218,8 @@ def compute_student_detail_from_rows(
     student_uuid: str,
     filters: DashboardFilters,
     kpi_config: DashboardKpiConfig,
+    *,
+    include_word_arrays: bool = False,
 ) -> dict[str, typing.Any]:
     # Force student_uuid match within the authorized scope
     student_scope = DashboardAccessScope(
@@ -1281,22 +1283,26 @@ def compute_student_detail_from_rows(
                     c_ok += 1
 
             resp_words = r.get("response_words") or []
-            questions_out.append(
-                {
-                    "question_uuid": str(r["question_uuid"]),
-                    "question_name": r.get("question_name") or None,
-                    "question_type": qtype,
-                    "response_timestamp": _as_utc(r["response_timestamp"]),
-                    "hits": rhits if is_fluency_question_type(qtype) else None,
-                    "total_words": qwords if is_fluency_question_type(qtype) else None,
-                    "fluency_pct": q_fluency,
-                    "response_text": (
-                        " ".join(str(w) for w in resp_words) if resp_words else None
-                    ),
-                    "ai_is_correct": r.get("ai_is_correct"),
-                    "ai_feedback": r.get("ai_feedback"),
-                }
-            )
+            q_entry: dict[str, typing.Any] = {
+                "question_uuid": str(r["question_uuid"]),
+                "question_name": r.get("question_name") or None,
+                "question_type": qtype,
+                "response_timestamp": _as_utc(r["response_timestamp"]),
+                "hits": rhits if is_fluency_question_type(qtype) else None,
+                "total_words": qwords if is_fluency_question_type(qtype) else None,
+                "fluency_pct": q_fluency,
+                "response_text": (
+                    " ".join(str(w) for w in resp_words) if resp_words else None
+                ),
+                "ai_is_correct": r.get("ai_is_correct"),
+                "ai_feedback": r.get("ai_feedback"),
+            }
+            if include_word_arrays:
+                q_entry["question_words"] = [
+                    str(w) for w in (r.get("question_words") or [])
+                ]
+                q_entry["response_words"] = [str(w) for w in resp_words]
+            questions_out.append(q_entry)
 
         exams_out.append(
             {

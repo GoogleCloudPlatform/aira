@@ -140,3 +140,27 @@ class GenAI(abc.ABC):
         Extract plain text via multimodal OCR from image or PDF inline bytes.
         """
 
+    @abc.abstractmethod
+    def embed_text(
+        self,
+        text: str,
+        *,
+        task_type: str | None = None,
+        timeout_seconds: float | None = None,
+        max_retries: int | None = None,
+    ) -> tuple[list[float], str]:
+        """Return (embedding_vector, embedding_model_name) for a single text."""
+
+    @abc.abstractmethod
+    def generate_intervention_plan(
+        self,
+        *,
+        deficit_prompt_text: str,
+        caed_context_text: str,
+        kb_excerpts_text: str,
+        rubric: PedagogicalRubricData | None = None,
+        language: SupportedLanguage = SupportedLanguage.PT_BR,
+        timeout_seconds: float | None = None,
+    ) -> tuple[dict[str, typing.Any], str]:
+        """Return (parsed_plan_dict, model_name) for a structured intervention plan."""
+

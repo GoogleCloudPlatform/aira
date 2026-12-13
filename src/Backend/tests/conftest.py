@@ -249,6 +249,27 @@ class MockAnalyticalResult(ports.AnalyticalResult):
             self.rows, scope, student_uuid, filters, kpi_config
         )
 
+    async def get_dashboard_student_deficit_detail(
+        self,
+        scope: typing.Any,
+        student_uuid: str,
+        filters: typing.Any,
+        kpi_config: typing.Any,
+    ) -> dict[str, typing.Any]:
+        from api import errors
+        from api.domain import dashboard as dashboard_domain
+
+        if self.fail_queries:
+            raise errors.DashboardQueryError()
+        return dashboard_domain.compute_student_detail_from_rows(
+            self.rows,
+            scope,
+            student_uuid,
+            filters,
+            kpi_config,
+            include_word_arrays=True,
+        )
+
     async def get_dashboard_exams_cohorts(
         self,
         scope: typing.Any,
@@ -321,6 +342,11 @@ class MockGenAI(ports.GenAI):
         self.evaluate_test_calls: list[tuple[typing.Any, ...]] = []
         self.generate_question_calls: list[dict[str, typing.Any]] = []
         self.ocr_calls: list[tuple[str, int]] = []
+        self.intervention_plan_calls: list[dict[str, typing.Any]] = []
+        self.intervention_plan_override: typing.Callable[
+            ..., tuple[dict[str, typing.Any], str]
+        ] | None = None
+        self.embed_calls: list[tuple[str, str | None]] = []
         self.last_rubric: typing.Any = None
         self.last_language: typing.Any = None
 
@@ -455,6 +481,140 @@ class MockGenAI(ports.GenAI):
         del language
         self.ocr_calls.append((mime_type, len(file_bytes)))
         return "Mocked OCR extracted reference text."
+
+    def embed_text(
+        self,
+        text: str,
+        *,
+        task_type: str | None = None,
+        timeout_seconds: float | None = None,
+        max_retries: int | None = None,
+    ) -> tuple[list[float], str]:
+        del timeout_seconds, max_retries
+        self.embed_calls.append((text, task_type))
+        return [0.5, 0.5, 0.5, 0.5], "gemini-embedding-001"
+
+    def generate_intervention_plan(
+        self,
+        *,
+        deficit_prompt_text: str,
+        caed_context_text: str,
+        kb_excerpts_text: str,
+        rubric: typing.Any = None,
+        language: typing.Any = None,
+        timeout_seconds: float | None = None,
+    ) -> tuple[dict[str, typing.Any], str]:
+        self.last_rubric = rubric
+        self.last_language = language
+        self.intervention_plan_calls.append(
+            {
+                "deficit_prompt_text": deficit_prompt_text,
+                "caed_context_text": caed_context_text,
+                "kb_excerpts_text": kb_excerpts_text,
+                "rubric": rubric,
+                "language": language,
+                "timeout_seconds": timeout_seconds,
+            }
+        )
+        if self.intervention_plan_override is not None:
+            return self.intervention_plan_override(
+                deficit_prompt_text=deficit_prompt_text,
+                caed_context_text=caed_context_text,
+                kb_excerpts_text=kb_excerpts_text,
+                rubric=rubric,
+                language=language,
+            )
+
+        import re
+
+        kb_ids = re.findall(r"kb_file_id=([0-9a-f-]{36})", kb_excerpts_text)
+        refs: list[dict[str, typing.Any]] = []
+        citation_refs: list[str] = []
+        grounding_source = "general_framework"
+        if kb_ids:
+            first_id = kb_ids[0]
+            lines = [
+                ln.strip()
+                for ln in kb_excerpts_text.splitlines()
+                if ln.strip() and not ln.strip().startswith("[")
+            ]
+            quote = lines[0][:180] if lines else "Consciência fonológica e silabação."
+            refs.append(
+                {
+                    "ref_id": "REF-1",
+                    "kb_file_id": first_id,
+                    "verbatim_quote": quote,
+                    "relevance_note": "Alinhado ao perfil CAED do estudante.",
+                }
+            )
+            citation_refs = ["REF-1"]
+            grounding_source = "knowledge_base"
+
+        plan = {
+            "diagnostic_summary": {
+                "current_caed_tier": "Pré-leitor 3",
+                "target_caed_tier": "Pré-leitor 4",
+                "curriculum_reference": (
+                    rubric.curriculum_reference if rubric else "BNCC EF02LP01"
+                ),
+                "synthesis": (
+                    "Estudante apresenta leitura silabada com necessidade de "
+                    "consolidação da síntese silábica."
+                ),
+                "priority_focus": "Síntese silábica e decodificação de palavras simples.",
+            },
+            "mapped_deficits": [
+                {
+                    "domain": "oral_reading_fluency",
+                    "severity": "high",
+                    "description": (
+                        "Leitura silabada com dificuldade de integração lexical."
+                    ),
+                    "observed_evidence": "Baixo índice de acertos em palavras simples.",
+                }
+            ],
+            "pedagogical_approach": {
+                "methodology_name": (
+                    "Intervenção em Consciência Fonológica e Síntese Silábica"
+                ),
+                "rationale": (
+                    "Promove a transição da silabação para leitura global de palavras."
+                ),
+                "activities": [
+                    {
+                        "title": "Oficina de Síntese Silábica",
+                        "objective": (
+                            "Unir sílabas canônicas CV formando palavras familiares."
+                        ),
+                        "steps": [
+                            "Apresentar cartões de sílabas simples.",
+                            "Modelar leitura contínua sem pausas.",
+                        ],
+                        "frequency_and_duration": "15 minutos diários por 3 semanas",
+                        "grouping_format": "Pequeno grupo (3 a 4 estudantes)",
+                        "grounding_source": grounding_source,
+                        "citation_refs": citation_refs,
+                    }
+                ],
+            },
+            "reassessment_criteria": {
+                "recommended_timeframe": "3 semanas",
+                "checkpoints": [
+                    {
+                        "milestone": "Decodificação de palavras dissílabas",
+                        "observable_indicator": (
+                            "Lê palavras sem segmentação silábica excessiva."
+                        ),
+                        "target_threshold": "10 palavras corretas em 60 segundos",
+                    }
+                ],
+                "exit_criteria": (
+                    "Avançar de Pré-leitor 3 para Pré-leitor 4 ou Leitor Iniciante."
+                ),
+            },
+            "references": refs,
+        }
+        return plan, "gemini-4-hydrogen"
 
 
 class TestGoogleModule(injector.Module):

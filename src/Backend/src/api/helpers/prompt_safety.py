@@ -192,6 +192,7 @@ _PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"<\s*/?\s*(?:student_response|question_text|reference_material|reference_text|"
         r"topic_input|blocked_questions|blocked_words|previous_feedback|feedback_item|"
         r"exam_metrics|document_text|pedagogical_rubric|subject|response_status|"
+        r"student_deficit_profile|caed_framework|knowledge_base_excerpts|"
         r"requested_count|system|assistant|user|model|developer|instructions?|prompt)\b",
         re.IGNORECASE,
     ),

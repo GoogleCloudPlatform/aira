@@ -93,6 +93,16 @@ class AnalyticalResult(abc.ABC):
         """Return on-demand student drill-down (profile, skills, exam timeline)."""
 
     @abc.abstractmethod
+    async def get_dashboard_student_deficit_detail(
+        self,
+        scope: DashboardAccessScope,
+        student_uuid: str,
+        filters: DashboardFilters,
+        kpi_config: DashboardKpiConfig,
+    ) -> dict[str, typing.Any]:
+        """Return internal student detail including question_words & response_words."""
+
+    @abc.abstractmethod
     async def get_dashboard_exams_cohorts(
         self,
         scope: DashboardAccessScope,

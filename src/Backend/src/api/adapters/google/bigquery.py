@@ -872,6 +872,91 @@ class BigQuery(ports.AnalyticalResult):
             rows, student_only_scope, student_uuid, filters, kpi_config
         )
 
+    async def get_dashboard_student_deficit_detail(
+        self,
+        scope: dashboard_domain.DashboardAccessScope,
+        student_uuid: str,
+        filters: dashboard_domain.DashboardFilters,
+        kpi_config: dashboard_domain.DashboardKpiConfig,
+    ) -> dict[str, typing.Any]:
+        if scope.is_empty:
+            return dashboard_domain.compute_student_detail_from_rows(
+                [],
+                scope,
+                student_uuid,
+                filters,
+                kpi_config,
+                include_word_arrays=True,
+            )
+        student_only_scope = dashboard_domain.DashboardAccessScope(
+            role_view=scope.role_view,
+            allowed_organizations=scope.allowed_organizations,
+            allowed_groups=scope.allowed_groups,
+            student_uuid=student_uuid if scope.role_view == "student" else None,
+            is_empty=scope.is_empty,
+            can_drill_down_full_result=scope.can_drill_down_full_result,
+        )
+        narrow_filters = dashboard_domain.DashboardFilters(
+            exam_id=filters.exam_id,
+            start_date=filters.start_date,
+            end_date=filters.end_date,
+        )
+        cte_sql, params = dashboard_domain.build_deduped_base_cte(
+            self._table_expr(),
+            student_only_scope,
+            narrow_filters,
+            include_non_student_filters=False,
+        )
+        query_params = [
+            *params,
+            bigquery.ScalarQueryParameter(
+                "detail_student_uuid_param", "STRING", student_uuid
+            ),
+        ]
+        sql = (
+            cte_sql
+            + """
+        SELECT
+            school_uuid,
+            school_name,
+            class_uuid,
+            class_name,
+            class_grade,
+            student_uuid,
+            student_name,
+            exam_uuid,
+            exam_name,
+            exam_grade,
+            question_uuid,
+            question_name,
+            question_type,
+            question_words,
+            question_amount_words,
+            response_words,
+            response_amount_hits,
+            response_timestamp,
+            exam_user_rating AS user_rating,
+            authoritative_exam_status AS exam_user_status,
+            ai_is_correct,
+            ai_feedback,
+            result_uuid,
+            synced_at
+        FROM enriched
+        WHERE student_uuid = @detail_student_uuid_param
+        ORDER BY response_timestamp DESC
+        LIMIT 2000
+        """
+        )
+        rows = await self._run_query(sql, query_params)
+        return dashboard_domain.compute_student_detail_from_rows(
+            rows,
+            student_only_scope,
+            student_uuid,
+            filters,
+            kpi_config,
+            include_word_arrays=True,
+        )
+
     async def get_dashboard_exams_cohorts(
         self,
         scope: dashboard_domain.DashboardAccessScope,
