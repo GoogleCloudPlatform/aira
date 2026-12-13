@@ -59,7 +59,9 @@
           "reference_material_retried": "Reference material reprocessing started",
           "dashboard_settings_updated": "Dashboard KPI settings saved successfully",
           "dashboard_settings_reset": "Dashboard KPI settings restored to defaults",
-          "dashboard_sync_completed": "Analytics reconciliation completed successfully"
+          "dashboard_sync_completed": "Analytics reconciliation completed successfully",
+          "intervention_plan_generated": "Pedagogical intervention plan generated successfully",
+          "intervention_plan_copied": "Intervention plan copied to clipboard"
         }
       },
       "errors": {
@@ -178,7 +180,9 @@
           "dashboard_sync_in_progress": "An analytics sync is already running. Please wait until it finishes.",
           "dashboard_sync_cooldown": "Analytics sync was just completed. Please wait one minute before running again.",
           "dashboard_threshold_range": "Thresholds must be whole numbers between 0 and 100.",
-          "dashboard_intervention_lt_target": "Intervention alert threshold must be lower than target threshold."
+          "dashboard_intervention_lt_target": "Intervention alert threshold must be lower than target threshold.",
+          "intervention_plan_copy_failed": "Could not copy the intervention plan to clipboard.",
+          "intervention_plan_kb_download_failed": "Could not open the cited Knowledge Base document."
         },
         "exam": {
           "error_record": "Could not record",

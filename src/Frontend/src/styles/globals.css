@@ -84,3 +84,20 @@
 ::-webkit-scrollbar-thumb {
   @apply bg-black/10 dark:bg-darkPrimary
 }
+
+@page {
+  margin: 16mm;
+}
+
+@media print {
+  html,
+  body,
+  body[data-scroll-locked] {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    position: static !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

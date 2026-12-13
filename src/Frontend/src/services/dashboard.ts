@@ -1,5 +1,6 @@
 import { api } from '@/api/api';
 import { ENDPOINT_DASHBOARD_V2 } from '@/constants/endpoints';
+import { isSafeSignedUrl } from '@/services/reference-materials';
 import {
     IDashboardExamsCohorts,
     IDashboardFilters,
@@ -9,9 +10,21 @@ import {
     IDashboardStudentDetail,
     IDashboardStudentsPage,
     IDashboardSyncResult,
+    IEducatorKbFileViewResponse,
+    IInterventionPlanDetail,
+    IInterventionPlanResponse,
     TDashboardSortBy,
     TDashboardSortDir,
+    TInterventionFilters,
 } from '@/interfaces/dashboard';
+
+export { isSafeSignedUrl };
+
+const SILENT_404_SENTINEL = 'SILENT_404_RESOURCE_UNAVAILABLE';
+
+export function isSilent404Error(error: unknown): boolean {
+    return error instanceof Error && error.message === SILENT_404_SENTINEL;
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -159,6 +172,78 @@ export async function triggerDashboardSync(): Promise<IDashboardSyncResult> {
     );
     if (!response?.data) {
         throw new Error('Empty dashboard sync response');
+    }
+    return response.data;
+}
+
+export async function getStudentInterventionPlan(
+    studentId: string,
+    filters?: TInterventionFilters,
+    historyLimit: number = 10
+): Promise<IInterventionPlanResponse> {
+    if (!isValidUuid(studentId)) {
+        throw new Error('Invalid student identifier');
+    }
+    const url = withQuery(
+        `${ENDPOINT_DASHBOARD_V2}/students/${encodeURIComponent(studentId)}/intervention-plan`,
+        { ...(filters ?? {}), history_limit: historyLimit }
+    );
+    const response = await api.get<IInterventionPlanResponse>(url);
+    if (!response?.data) {
+        throw new Error('Empty intervention plan response');
+    }
+    return response.data;
+}
+
+export async function getStudentInterventionPlanById(
+    studentId: string,
+    planId: string
+): Promise<IInterventionPlanDetail> {
+    if (!isValidUuid(studentId) || !isValidUuid(planId)) {
+        throw new Error('Invalid intervention plan identifier');
+    }
+    const url = `${ENDPOINT_DASHBOARD_V2}/students/${encodeURIComponent(studentId)}/intervention-plan/${encodeURIComponent(planId)}`;
+    const response = await api.get<IInterventionPlanDetail>(url);
+    if (!response?.data) {
+        throw new Error(SILENT_404_SENTINEL);
+    }
+    return response.data;
+}
+
+export async function generateStudentInterventionPlan(
+    studentId: string,
+    payload?: TInterventionFilters & { language?: string }
+): Promise<IInterventionPlanDetail> {
+    if (!isValidUuid(studentId)) {
+        throw new Error('Invalid student identifier');
+    }
+    const body: Record<string, string> = {};
+    if (payload?.exam_id) body.exam_id = payload.exam_id;
+    if (payload?.start_date) body.start_date = payload.start_date;
+    if (payload?.end_date) body.end_date = payload.end_date;
+    if (payload?.language) body.language = payload.language;
+
+    const url = `${ENDPOINT_DASHBOARD_V2}/students/${encodeURIComponent(studentId)}/intervention-plan`;
+    const response = await api.post<IInterventionPlanDetail>(url, body);
+    if (!response?.data) {
+        throw new Error('Empty generated intervention plan response');
+    }
+    return response.data;
+}
+
+export async function getEducatorKbFileViewUrl(
+    fileId: string
+): Promise<IEducatorKbFileViewResponse> {
+    if (!isValidUuid(fileId)) {
+        throw new Error('Invalid knowledge base file identifier');
+    }
+    const url = `${ENDPOINT_DASHBOARD_V2}/knowledge-base/files/${encodeURIComponent(fileId)}/view`;
+    const response = await api.get<IEducatorKbFileViewResponse>(url);
+    if (!response?.data) {
+        throw new Error(SILENT_404_SENTINEL);
+    }
+    if (!isSafeSignedUrl(response.data.url)) {
+        throw new Error('Unsafe signed URL');
     }
     return response.data;
 }

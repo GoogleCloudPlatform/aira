@@ -232,3 +232,116 @@ export const CANONICAL_READING_LEVELS: readonly string[] = [
     'Leitor Fluente',
     'Sem Classificação',
 ] as const;
+
+export type TStudentDrawerTab = 'profile' | 'intervention';
+
+export type TKbGroundingStatus =
+    | 'grounded'
+    | 'partial'
+    | 'ungrounded_fallback';
+
+export type TInterventionFilters = Pick<
+    IDashboardFilters,
+    'exam_id' | 'start_date' | 'end_date'
+>;
+
+export interface IInterventionPlanDiagnosticSummary {
+    current_caed_tier: string;
+    target_caed_tier: string;
+    curriculum_reference: string;
+    synthesis: string;
+    priority_focus: string;
+}
+
+export interface IInterventionPlanMappedDeficit {
+    domain: string;
+    severity: 'high' | 'medium' | 'low' | string;
+    description: string;
+    observed_evidence: string;
+}
+
+export interface IInterventionPlanActivity {
+    title: string;
+    objective: string;
+    steps: string[];
+    frequency_and_duration: string;
+    grouping_format: string;
+    grounding_source: 'knowledge_base' | 'general_framework' | string;
+    citation_refs: string[];
+}
+
+export interface IInterventionPlanApproach {
+    methodology_name: string;
+    rationale: string;
+    activities: IInterventionPlanActivity[];
+}
+
+export interface IInterventionPlanCheckpoint {
+    milestone: string;
+    observable_indicator: string;
+    target_threshold: string;
+}
+
+export interface IInterventionPlanReassessment {
+    recommended_timeframe: string;
+    checkpoints: IInterventionPlanCheckpoint[];
+    exit_criteria: string;
+}
+
+export interface IInterventionPlanReference {
+    ref_id: string;
+    kb_file_id: string;
+    filename: string;
+    content_type: string;
+    page_number: number | null;
+    excerpt_locator: string;
+    verbatim_quote: string;
+    relevance_note: string;
+}
+
+export interface IInterventionPlanPayload {
+    diagnostic_summary: IInterventionPlanDiagnosticSummary;
+    mapped_deficits: IInterventionPlanMappedDeficit[];
+    pedagogical_approach: IInterventionPlanApproach;
+    reassessment_criteria: IInterventionPlanReassessment;
+    references: IInterventionPlanReference[];
+}
+
+export interface IInterventionPlanDetail {
+    id: string;
+    student_id: string;
+    language: string;
+    kb_grounding_status: TKbGroundingStatus;
+    model_name: string;
+    filter_snapshot: Record<string, string | null>;
+    deficit_snapshot: Record<string, unknown>;
+    plan_payload: IInterventionPlanPayload;
+    cited_kb_file_ids: string[];
+    created_at: string;
+    completed_at: string | null;
+    cooldown_remaining_seconds?: number;
+}
+
+export interface IInterventionPlanHistoryItem {
+    id: string;
+    created_at: string;
+    completed_at: string | null;
+    kb_grounding_status: TKbGroundingStatus;
+    language: string;
+    model_name: string;
+    caed_tier: string | null;
+    filter_snapshot: Record<string, string | null>;
+}
+
+export interface IInterventionPlanResponse {
+    latest_plan: IInterventionPlanDetail | null;
+    history: IInterventionPlanHistoryItem[];
+    filter_mismatch: boolean;
+    cooldown_remaining_seconds: number;
+}
+
+export interface IEducatorKbFileViewResponse {
+    url: string;
+    filename: string;
+    content_type: string;
+}

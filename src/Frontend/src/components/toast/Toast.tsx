@@ -5,20 +5,22 @@ const Toast : React.FC = () => {
 
     const toastTheme = 'dark';
 
-    return (    
-        <ToastContainer
-            className="md:min-w-max"
-            position="bottom-right"
-            autoClose={5000}
-            hideProgressBar={false}
-            newestOnTop
-            closeOnClick
-            rtl={false}
-            pauseOnFocusLoss
-            draggable
-            pauseOnHover
-            theme={toastTheme}
-        />
+    return (
+        <div className="print:hidden">
+            <ToastContainer
+                className="md:min-w-max"
+                position="bottom-right"
+                autoClose={5000}
+                hideProgressBar={false}
+                newestOnTop
+                closeOnClick
+                rtl={false}
+                pauseOnFocusLoss
+                draggable
+                pauseOnHover
+                theme={toastTheme}
+            />
+        </div>
     );
 }
 

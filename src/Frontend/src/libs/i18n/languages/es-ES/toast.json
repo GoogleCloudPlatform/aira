@@ -59,7 +59,9 @@
           "reference_material_retried": "Reprocesamiento del material de referencia iniciado",
           "dashboard_settings_updated": "Configuración de KPI del panel guardada con éxito",
           "dashboard_settings_reset": "Configuración de KPI restaurada a los valores predeterminados",
-          "dashboard_sync_completed": "Reconciliación analítica completada con éxito"
+          "dashboard_sync_completed": "Reconciliación analítica completada con éxito",
+          "intervention_plan_generated": "Plan de intervención pedagógica generado con éxito",
+          "intervention_plan_copied": "Plan de intervención copiado al portapapeles"
         }
       },
       "errors": {
@@ -178,7 +180,9 @@
           "dashboard_sync_in_progress": "Ya hay una sincronización analítica en curso. Espere a que finalice.",
           "dashboard_sync_cooldown": "La sincronización analítica acaba de completarse. Espere un minuto antes de ejecutarla de nuevo.",
           "dashboard_threshold_range": "Los umbrales deben ser números enteros entre 0 y 100.",
-          "dashboard_intervention_lt_target": "El umbral de alerta debe ser menor que la meta."
+          "dashboard_intervention_lt_target": "El umbral de alerta debe ser menor que la meta.",
+          "intervention_plan_copy_failed": "No se pudo copiar el plan de intervención al portapapeles.",
+          "intervention_plan_kb_download_failed": "No se pudo abrir el documento citado de la Base de Conocimiento."
         },
         "exam": {
           "error_record": "No fue posible grabar",
