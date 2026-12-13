@@ -79,7 +79,7 @@ const Sidebar: React.FC = () => {
     return (
         <>
             {screenWidth >= 768 ? (
-                <aside className={`p-4 bg-primary dark:bg-darkPrimary min-h-screen max-h-screen flex flex-col ${menu ? 'sidebar-open': 'sidebar-close'} overflow-y-auto shadow-md shadow-black/20`}>
+                <aside className={`p-4 bg-primary dark:bg-darkPrimary min-h-screen max-h-screen flex flex-col shrink-0 ${menu ? 'sidebar-open': 'sidebar-close'} overflow-y-auto overflow-x-hidden shadow-md shadow-black/20`}>
                     
                     <div className={`${menu ? 'flex': 'flex md:hidden'} items-center justify-between mt-6 mb-8 h-[40px]`}>
                         <Image

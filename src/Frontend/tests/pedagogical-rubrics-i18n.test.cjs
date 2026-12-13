@@ -779,3 +779,43 @@ test("every QuestionType including specific_knowledge has 3-locale i18n keys in 
         }
     }
 });
+
+
+test("sidebar width and menu label layout prevent horizontal overflow for all 3-locale menu options", () => {
+    const sidebarCss = fs.readFileSync(
+        path.join(frontendRoot, "src", "styles", "sidebar.css"),
+        "utf8"
+    );
+    const widthMatch = sidebarCss.match(/\.sidebar-open\s*\{[^}]*width:\s*(\d+)px/s);
+    assert.ok(widthMatch, "sidebar.css must define pixel width for .sidebar-open");
+    const openWidthPx = Number(widthMatch[1]);
+    assert.ok(
+        openWidthPx >= 300,
+        `Expected .sidebar-open width >= 300px to fit localized menu labels, got ${openWidthPx}px`
+    );
+
+    const sidebarSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "sidebar", "Sidebar.tsx"),
+        "utf8"
+    );
+    assert.match(
+        sidebarSource,
+        /overflow-x-hidden/,
+        "Sidebar.tsx desktop <aside> must set overflow-x-hidden to prevent horizontal overflow"
+    );
+
+    const menuSource = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "menu", "Menu.tsx"),
+        "utf8"
+    );
+    assert.match(
+        menuSource,
+        /shrink-0/,
+        "Menu.tsx icon wrapper must use shrink-0 so icons are never compressed"
+    );
+    assert.match(
+        menuSource,
+        /truncate/,
+        "Menu.tsx option labels must use truncate as a horizontal overflow safeguard"
+    );
+});

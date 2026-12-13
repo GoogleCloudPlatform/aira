@@ -375,12 +375,12 @@ const Menu: React.FC = () => {
             >
                 <Tag
                     className={cn(
-                        'flex items-center text-nowrap gap-4 w-full h-full p-2',
+                        'flex items-center text-nowrap gap-4 w-full h-full p-2 min-w-0',
                         menu ? 'justify-start' : 'justify-center'
                     )}
-                    title={!menu ? t(`options.${menuItem.label}`) : ''}
+                    title={t(`options.${menuItem.label}`)}
                 >
-                    <div className={`w-6 h-6`}>
+                    <div className={`w-6 h-6 shrink-0`}>
                         <div className={`w-6 h-6`}>
                             {getIcon({ icon: menuItem.icon, classes: 'text-white' })}
                         </div>
@@ -389,7 +389,7 @@ const Menu: React.FC = () => {
                     <span
                         //className={`ml-2 text-white ${!menu ? 'md:hidden' : ''} `}
                         className={cn(
-                            'ml-2 text-white flex-1 text-start',
+                            'ml-2 text-white flex-1 min-w-0 truncate text-start',
                             !menu && 'md:hidden'
                         )}
                     >
@@ -400,7 +400,7 @@ const Menu: React.FC = () => {
                         <div
                             //className={`flex justify-end ${!menu ? 'md:hidden' : ''}`}
                             className={cn(
-                                'flex justify-end ',
+                                'flex justify-end shrink-0',
                                 !menu && 'md:hidden'
                             )}
                         >

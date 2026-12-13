@@ -1,9 +1,9 @@
 .sidebar-open {
-    width: 270px;
+    width: 320px;
     transition: width 0.5s ease-in-out;
-  }
-  
-  .sidebar-close {
+}
+
+.sidebar-close {
     width: 80px;
-    transition: width .5s ease-in-out;
-  }
+    transition: width 0.5s ease-in-out;
+}
