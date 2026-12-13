@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { useTranslations } from 'next-intl';
-import { ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowUpDown, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import {
     IDashboardSettings,
     IDashboardStudentsPage,
@@ -34,6 +34,7 @@ interface StudentsTabProps {
     onPageChange: (nextPage: number) => void;
     onSortChange: (column: TDashboardSortBy) => void;
     onSelectStudent: (studentId: string) => void;
+    onOpenInterventionPlan?: (studentId: string) => void;
     onRetry?: () => void;
 }
 
@@ -49,6 +50,7 @@ const StudentsTab: React.FC<StudentsTabProps> = ({
     onPageChange,
     onSortChange,
     onSelectStudent,
+    onOpenInterventionPlan,
     onRetry,
 }) => {
     const t = useTranslations('dashboard');
@@ -208,7 +210,7 @@ const StudentsTab: React.FC<StudentsTabProps> = ({
                                                 {t('students_table.on_track')}
                                             </span>
                                         ) : (
-                                            <div className="flex flex-wrap gap-1">
+                                            <div className="flex flex-wrap items-center gap-1">
                                                 {row.intervention_reasons.map((reason) => (
                                                     <span
                                                         key={reason}
@@ -217,6 +219,20 @@ const StudentsTab: React.FC<StudentsTabProps> = ({
                                                         {getReasonLabel(reason)}
                                                     </span>
                                                 ))}
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        (onOpenInterventionPlan ?? onSelectStudent)(
+                                                            row.student_uuid
+                                                        );
+                                                    }}
+                                                    aria-label={`${t('intervention_plan.quick_cta')} - ${row.student_name}`}
+                                                    className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 transition-colors hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-900/70"
+                                                >
+                                                    <Sparkles className="h-3 w-3" />
+                                                    <span>{t('intervention_plan.quick_cta')}</span>
+                                                </button>
                                             </div>
                                         )}
                                     </TableCell>

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { useTranslations } from 'next-intl';
-import { AlertTriangle, ChevronRight, TrendingUp } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Sparkles, TrendingUp } from 'lucide-react';
 import {
     IDashboardOverview,
     TInterventionReason,
@@ -15,6 +15,7 @@ interface OverviewTabProps {
     activeReadingLevel?: string;
     onSelectReadingLevel: (level?: string) => void;
     onSelectStudent: (studentId: string) => void;
+    onOpenInterventionPlan?: (studentId: string) => void;
 }
 
 const LEVEL_BAR_COLORS: Record<string, string> = {
@@ -32,6 +33,7 @@ const OverviewTab: React.FC<OverviewTabProps> = ({
     activeReadingLevel,
     onSelectReadingLevel,
     onSelectStudent,
+    onOpenInterventionPlan,
 }) => {
     const t = useTranslations('dashboard');
 
@@ -208,47 +210,64 @@ const OverviewTab: React.FC<OverviewTabProps> = ({
                             </p>
                         ) : (
                             overview.intervention_students.map((stu) => (
-                                <button
+                                <div
                                     key={stu.student_uuid}
-                                    type="button"
-                                    onClick={() => onSelectStudent(stu.student_uuid)}
-                                    className="flex w-full items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-left transition-colors hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60"
+                                    role="group"
+                                    aria-label={stu.student_name}
+                                    className="flex w-full items-center gap-2 rounded-lg border border-slate-200 p-2.5 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60"
                                 >
-                                    <div className="min-w-0 flex-1">
-                                        <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                            {stu.student_name}
-                                        </p>
-                                        <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                                            {stu.school_name} • {stu.class_name} ({stu.class_grade})
-                                        </p>
-                                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                            {stu.reasons.map((reason) => {
-                                                const badge = getReasonBadge(reason);
-                                                return (
-                                                    <span
-                                                        key={reason}
-                                                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
-                                                    >
-                                                        {badge.label}
-                                                    </span>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                    <div className="flex items-center gap-3 shrink-0 text-right text-xs">
-                                        <div>
-                                            <p className="font-semibold text-slate-900 dark:text-slate-100">
-                                                {stu.fluency_pct !== null ? `${stu.fluency_pct.toFixed(1)}%` : t('na')}
+                                    <button
+                                        type="button"
+                                        onClick={() => onSelectStudent(stu.student_uuid)}
+                                        className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                                {stu.student_name}
                                             </p>
-                                            <p className="text-slate-500 dark:text-slate-400">
-                                                {stu.comprehension_pct !== null
-                                                    ? `${stu.comprehension_pct.toFixed(1)}%`
-                                                    : t('na')}
+                                            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                                                {stu.school_name} • {stu.class_name} ({stu.class_grade})
                                             </p>
+                                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                                {stu.reasons.map((reason) => {
+                                                    const badge = getReasonBadge(reason);
+                                                    return (
+                                                        <span
+                                                            key={reason}
+                                                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
+                                                        >
+                                                            {badge.label}
+                                                        </span>
+                                                    );
+                                                })}
+                                            </div>
                                         </div>
-                                        <ChevronRight className="h-4 w-4 text-slate-400" />
-                                    </div>
-                                </button>
+                                        <div className="flex shrink-0 items-center gap-2 text-right text-xs">
+                                            <div>
+                                                <p className="font-semibold text-slate-900 dark:text-slate-100">
+                                                    {stu.fluency_pct !== null ? `${stu.fluency_pct.toFixed(1)}%` : t('na')}
+                                                </p>
+                                                <p className="text-slate-500 dark:text-slate-400">
+                                                    {stu.comprehension_pct !== null
+                                                        ? `${stu.comprehension_pct.toFixed(1)}%`
+                                                        : t('na')}
+                                                </p>
+                                            </div>
+                                            <ChevronRight className="h-4 w-4 text-slate-400" />
+                                        </div>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            (onOpenInterventionPlan ?? onSelectStudent)(stu.student_uuid)
+                                        }
+                                        aria-label={`${t('intervention_plan.quick_cta')} - ${stu.student_name}`}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-900/70"
+                                    >
+                                        <Sparkles className="h-3.5 w-3.5" />
+                                        <span>{t('intervention_plan.quick_cta')}</span>
+                                    </button>
+                                </div>
                             ))
                         )}
                     </CardContent>
