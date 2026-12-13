@@ -51,7 +51,7 @@ def upgrade() -> None:
         ),
         sa.Column(
             "intervention_reading_levels",
-            postgresql.JSONB(),
+            postgresql.JSONB(),  # type: ignore[no-untyped-call]
             nullable=False,
             server_default=sa.text(_DEFAULT_LEVELS_LITERAL),
         ),
