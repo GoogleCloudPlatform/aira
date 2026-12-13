@@ -921,3 +921,164 @@ async def test_dashboard_v2_rbac_isolation_filters_and_csv_export(  # noqa: PLR0
     csv_text = csv_resp.content.decode("utf-8-sig")
     assert "'=CMD|' /C calc'!A0" in csv_text
     assert student_b.name not in csv_text
+
+
+@pytest.mark.asyncio
+async def test_student_detail_drill_down_gated_by_postgres_finished_result(
+    unauthenticated_client: AsyncClient,
+    session_factory: SessionFactory,
+    mock_analytical: MockAnalyticalResult,
+) -> None:
+    """BigQuery-only students/exams must not advertise dead full-result drill-downs."""
+    org, group = await _create_org_and_group(
+        session_factory, models.Grades.FIFTH_FUND, label="drill-gate"
+    )
+    admin, admin_pw = await _create_user_with_scopes(
+        session_factory, ["admin"], name="Drill Gate Admin"
+    )
+    student_pg, _ = await _create_user_with_scopes(
+        session_factory,
+        ["user"],
+        groups=[group],
+        organizations=[org],
+        name="PG Student",
+    )
+
+    now = datetime.datetime.now(tz=datetime.UTC)
+    question = models.Question(
+        name="PG Q1",
+        type=models.QuestionType.WORDS,
+        theme=None,
+        phrase_id="",
+        data="sol mar",
+        formatted_data="sol mar",
+        order=1,
+        answers=None,
+    )
+    exam_pg = models.Exam(
+        name=f"PG-Exam-{uuid.uuid4().hex[:6]}",
+        start_date=now - datetime.timedelta(days=1),
+        end_date=now + datetime.timedelta(days=1),
+        grade=models.Grades.FIFTH_FUND,
+        questions=[question],
+    )
+    async with session_factory() as session:
+        session.add(exam_pg)
+        await session.flush()
+        session.add(
+            models.ExamUser(
+                exam_id=exam_pg.id,
+                user_id=student_pg.id,
+                status=models.ExamStatus.FINISHED,
+                user_rating=models.UserRating.FLUENT,
+            )
+        )
+        euq = models.ExamUserQuestion(
+            user_id=student_pg.id,
+            exam_id=exam_pg.id,
+            question_id=question.id,
+            group_id=group.id,
+            organization_id=org.id,
+            result=["sol", "mar"],
+            right_count=2,
+            user_accuracy=1.0,
+            total_accuracy=1.0,
+            audio_url="",
+            ai_feedback=None,
+            ai_is_correct=None,
+        )
+        euq.status = models.ExamStatus.FINISHED
+        session.add(euq)
+        await session.commit()
+
+    orphan_student_id = str(uuid.uuid4())
+    orphan_exam_id = str(uuid.uuid4())
+    mock_analytical.rows.clear()
+    mock_analytical.rows.extend(
+        [
+            {
+                "school_uuid": str(org.id),
+                "school_name": org.name,
+                "class_uuid": str(group.id),
+                "class_name": group.name,
+                "class_grade": models.Grades.FIFTH_FUND.value,
+                "student_uuid": orphan_student_id,
+                "student_name": "BQ Only Student",
+                "exam_uuid": orphan_exam_id,
+                "exam_name": "Legacy BQ Exam",
+                "exam_grade": models.Grades.FIFTH_FUND.value,
+                "exam_start_date": now - datetime.timedelta(days=1),
+                "exam_end_date": now + datetime.timedelta(days=1),
+                "question_uuid": str(uuid.uuid4()),
+                "question_words": ["sol", "mar"],
+                "question_amount_words": 2,
+                "response_words": ["sol", "mar"],
+                "response_amount_hits": 2,
+                "response_timestamp": now,
+                "user_rating": "Leitor Fluente",
+                "result_uuid": str(uuid.uuid4()),
+                "question_type": "words",
+                "question_name": "Legacy Q",
+                "ai_is_correct": None,
+                "ai_feedback": None,
+                "user_accuracy": 1.0,
+                "total_accuracy": 1.0,
+                "exam_user_status": "finished",
+                "synced_at": now,
+            },
+            {
+                "school_uuid": str(org.id),
+                "school_name": org.name,
+                "class_uuid": str(group.id),
+                "class_name": group.name,
+                "class_grade": models.Grades.FIFTH_FUND.value,
+                "student_uuid": str(student_pg.id),
+                "student_name": student_pg.name,
+                "exam_uuid": str(exam_pg.id),
+                "exam_name": exam_pg.name,
+                "exam_grade": models.Grades.FIFTH_FUND.value,
+                "exam_start_date": now - datetime.timedelta(days=1),
+                "exam_end_date": now + datetime.timedelta(days=1),
+                "question_uuid": str(question.id),
+                "question_words": ["sol", "mar"],
+                "question_amount_words": 2,
+                "response_words": ["sol", "mar"],
+                "response_amount_hits": 2,
+                "response_timestamp": now,
+                "user_rating": "Leitor Fluente",
+                "result_uuid": str(uuid.uuid4()),
+                "question_type": "words",
+                "question_name": "PG Q1",
+                "ai_is_correct": None,
+                "ai_feedback": None,
+                "user_accuracy": 1.0,
+                "total_accuracy": 1.0,
+                "exam_user_status": "finished",
+                "synced_at": now,
+            },
+        ]
+    )
+
+    admin_tok = await _login(unauthenticated_client, admin.email_address, admin_pw)
+
+    # BigQuery-only historical student: analytics visible, dead link disabled
+    orphan_resp = await unauthenticated_client.get(
+        f"/api/v1/dashboard/students/{orphan_student_id}",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert orphan_resp.status_code == 200, orphan_resp.text
+    orphan_body = orphan_resp.json()
+    assert orphan_body["can_drill_down_full_result"] is False
+    assert len(orphan_body["exams"]) == 1
+    assert orphan_body["exams"][0]["has_full_result"] is False
+
+    # Student with finished PostgreSQL result: full-result drill-down enabled
+    pg_resp = await unauthenticated_client.get(
+        f"/api/v1/dashboard/students/{student_pg.id}",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert pg_resp.status_code == 200, pg_resp.text
+    pg_body = pg_resp.json()
+    assert pg_body["can_drill_down_full_result"] is True
+    assert len(pg_body["exams"]) == 1
+    assert pg_body["exams"][0]["has_full_result"] is True

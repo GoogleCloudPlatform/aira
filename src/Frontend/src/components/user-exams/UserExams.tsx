@@ -26,7 +26,7 @@ import { ActionTable  } from "@/components";
 import { Button } from "../ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../ui/sheet";
 
-import { SCOPE_ADMIN, SCOPE_USER } from "@/constants/rbac";
+import { SCOPE_ADMIN, SCOPE_USER, SCOPE_USER_IMPERSONATE, SCOPE_USER_LIST } from "@/constants/rbac";
 import { CATEGORY_EXAMS, MODE_CREATE, MODE_EDIT, MODE_VIEW } from "@/constants";
 import { getExamsByUserId } from "@/services/user";
 import { LucideFileText } from "lucide-react";
@@ -49,12 +49,17 @@ const UserExams : React.FC<TUserExams> = ({ user_id }) => {
     const { hasScopePermission } = useRBAC();
 
     const isStudent = hasScopePermission([SCOPE_USER]);
+    const canListUserExams = hasScopePermission([
+        SCOPE_USER,
+        SCOPE_USER_IMPERSONATE,
+        SCOPE_USER_LIST,
+    ]);
 
     useEffect(() => {
-        if (mounted) {
+        if (mounted && canListUserExams) {
             queryClient.invalidateQueries({ queryKey: ['user_exams'] });
         }
-    }, [mounted, page_size, query, queryClient]);
+    }, [mounted, canListUserExams, page_size, query, queryClient]);
     
     useEffect(() => {
         setMounted(true);
@@ -67,7 +72,7 @@ const UserExams : React.FC<TUserExams> = ({ user_id }) => {
         queryKey: ['user_exams', page], 
         queryFn: () => getExamsByUserId(user_id), 
         retryOnMount: false, retry: false,
-        enabled: mounted
+        enabled: mounted && canListUserExams
     });
 
     if (isLoading) return <SkeletonExams />;

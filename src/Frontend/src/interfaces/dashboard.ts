@@ -166,6 +166,7 @@ export interface IStudentExamTimelineItem {
     exam_grade: string;
     completed_at: string;
     exam_status: string;
+    has_full_result?: boolean;
     reading_level: string;
     fluency_pct: number | null;
     comprehension_pct: number | null;

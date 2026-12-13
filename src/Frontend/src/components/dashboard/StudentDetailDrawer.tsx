@@ -164,7 +164,10 @@ const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                                                         : t('drawer.status_in_progress')}
                                                 </span>
 
-                                                {exam.exam_status === 'finished' && canDrillDown && studentId && (
+                                                {exam.exam_status === 'finished' &&
+                                                    exam.has_full_result === true &&
+                                                    canDrillDown &&
+                                                    studentId && (
                                                     <Link
                                                         href={`/${locale}/users/${studentId}/results?exam_id=${exam.exam_uuid}`}
                                                         className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"

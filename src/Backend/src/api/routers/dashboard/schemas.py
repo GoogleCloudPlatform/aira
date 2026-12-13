@@ -190,6 +190,7 @@ class StudentExamTimelineItem(pydantic.BaseModel):
     exam_grade: str
     completed_at: datetime.datetime
     exam_status: str
+    has_full_result: bool = False
     reading_level: str
     fluency_pct: float | None = None
     comprehension_pct: float | None = None

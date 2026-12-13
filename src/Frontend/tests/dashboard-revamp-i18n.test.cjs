@@ -304,3 +304,46 @@ test("Frontend reading levels match exact Backend UserRating enum values includi
     );
     assert.match(ladderSrc, /'Leitor Fluente'/, "ReadingLevelLadder must use 'Leitor Fluente'");
 });
+
+test("UserResultsEmptyState, UserExams, and StudentDetailDrawer prevent 401 on Admin /exams route and gate dead drill-downs", () => {
+    const emptyStateSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "user-results", "UserResultsEmptyState.tsx"),
+        "utf8"
+    );
+    assert.match(emptyStateSrc, /useRBAC/, "UserResultsEmptyState must inspect caller role");
+    assert.match(
+        emptyStateSrc,
+        /\/reports\/dashboard/,
+        "UserResultsEmptyState must not send Admins/Teachers to Student-only /exams"
+    );
+
+    const userExamsSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "user-exams", "UserExams.tsx"),
+        "utf8"
+    );
+    assert.match(
+        userExamsSrc,
+        /SCOPE_USER_IMPERSONATE/,
+        "UserExams must gate getExamsByUserId on authorized backend scopes to prevent Admin 401"
+    );
+
+    const drawerSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "dashboard", "StudentDetailDrawer.tsx"),
+        "utf8"
+    );
+    assert.match(
+        drawerSrc,
+        /has_full_result/,
+        "StudentDetailDrawer must check exam.has_full_result before rendering full result link"
+    );
+
+    const studentDashSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "dashboard", "StudentDashboard.tsx"),
+        "utf8"
+    );
+    assert.match(
+        studentDashSrc,
+        /has_full_result/,
+        "StudentDashboard must check exam.has_full_result before rendering full result link"
+    );
+});

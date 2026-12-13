@@ -435,6 +435,9 @@ async def get_dashboard_student_detail(
         dependencies.get_session_manager
     ),
     get_user: ports.GetUser = fastapi_injector.Injected(ports.GetUser),
+    exams_with_result: ports.ListExamsWithResults = fastapi_injector.Injected(
+        ports.ListExamsWithResults
+    ),
     get_settings: ports.GetDashboardSettings = fastapi_injector.Injected(
         ports.GetDashboardSettings
     ),
@@ -443,7 +446,7 @@ async def get_dashboard_student_detail(
     ),
 ) -> schemas.DashboardStudentDetailResponse:
     """Return on-demand student drill-down with strict RBAC & anti-oracle checks."""
-    _, scope = await _resolve_live_scope(session_manager, filters)
+    current_session, scope = await _resolve_live_scope(session_manager, filters)
 
     if scope.role_view == "student":
         if str(student_id) != scope.student_uuid:
@@ -469,11 +472,37 @@ async def get_dashboard_student_detail(
         ):
             raise errors.Forbidden()
 
+    pg_finished_exam_ids: set[str] = set()
+    if scope.can_drill_down_full_result:
+        if scope.role_view == "admin":
+            try:
+                await get_user(user_id=student_id)
+                pg_exams = await exams_with_result(user_id=student_id, group_id=None)
+                pg_finished_exam_ids = {str(exam.id) for exam in pg_exams}
+            except errors.NotFound:
+                pg_finished_exam_ids = set()
+        elif scope.role_view == "teacher":
+            pg_exams = await exams_with_result(user_id=student_id, group_id=None)
+            pg_finished_exam_ids = {str(exam.id) for exam in pg_exams}
+        elif scope.role_view == "student" and current_session.user.groups:
+            pg_exams = await exams_with_result(
+                user_id=student_id,
+                group_id=current_session.user.groups[0].id,
+            )
+            pg_finished_exam_ids = {str(exam.id) for exam in pg_exams}
+
     kpi_config = await get_settings()
     payload = await _run_analytical_query(
         analytical.get_dashboard_student_detail(
             scope, str(student_id), filters, kpi_config
         )
     )
-    payload["can_drill_down_full_result"] = scope.can_drill_down_full_result
+    for exam_item in payload.get("exams") or []:
+        exam_item["has_full_result"] = bool(
+            scope.can_drill_down_full_result
+            and str(exam_item.get("exam_uuid")) in pg_finished_exam_ids
+        )
+    payload["can_drill_down_full_result"] = bool(
+        scope.can_drill_down_full_result and bool(pg_finished_exam_ids)
+    )
     return schemas.DashboardStudentDetailResponse.parse_obj(payload)

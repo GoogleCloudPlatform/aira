@@ -365,7 +365,9 @@ const StudentDashboard: React.FC = () => {
                                                     : t('na')}
                                             </span>
 
-                                            {exam.exam_status === 'finished' && studentId && (
+                                            {exam.exam_status === 'finished' &&
+                                                exam.has_full_result === true &&
+                                                studentId && (
                                                 <Link
                                                     href={`/${locale}/users/${studentId}/results?exam_id=${exam.exam_uuid}`}
                                                     className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700"
