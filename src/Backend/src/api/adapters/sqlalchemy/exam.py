@@ -392,36 +392,33 @@ class ListExamsWithResults(ports.ListExamsWithResults):
     async def __call__(
         self,
         user_id: uuid.UUID,
-        group_id: uuid.UUID,
+        group_id: uuid.UUID | None = None,
     ) -> list[models.Exam]:
         exam_user = models.ExamUser
         current_date = helpers.time_now()
         group = models.Group
         exam = models.Exam
-        stmt = (
-            sa.select(exam)
-            .join(
+        stmt = sa.select(exam)
+        if group_id is not None:
+            stmt = stmt.join(
                 group,
                 group.id == group_id,
-            )
-            .join(
+            ).join(
                 models.Series,
                 sa.and_(
                     models.Series.id == group.series_id,
                     models.Series.name == _get_grade_mapping_case(exam.grade),
                 ),
             )
-            .join(
-                exam_user,
-                sa.and_(
-                    exam_user.exam_id == exam.id,
-                    exam_user.user_id == user_id,
-                    exam_user.status == models.ExamStatus.FINISHED,
-                ),
-            )
-            .where(
-                exam.start_date <= current_date,
-            )
+        stmt = stmt.join(
+            exam_user,
+            sa.and_(
+                exam_user.exam_id == exam.id,
+                exam_user.user_id == user_id,
+                exam_user.status == models.ExamStatus.FINISHED,
+            ),
+        ).where(
+            exam.start_date <= current_date,
         )
 
         async with self._session_factory() as session:

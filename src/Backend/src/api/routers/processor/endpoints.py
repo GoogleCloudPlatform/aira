@@ -583,7 +583,6 @@ async def process(  # noqa: PLR0912, PLR0915
         # Query pending questions using UOW's transaction session to see status updates
         Question = models.Question
         Euq = models.ExamUserQuestion
-        current_date = helpers.time_now()
         grade_mapping_case = sa.case(
             {member.name: member.value for member in models.Grades},
             value=sa.cast(models.Exam.grade, sa.String),
@@ -612,21 +611,11 @@ async def process(  # noqa: PLR0912, PLR0915
             )
             .where(Question.exam_id == user_question.exam_id)
             .where(models.Group.id == user_question.group_id)
-            .where(
-                models.Exam.start_date <= current_date,
-            )
-            .where(models.Exam.end_date > current_date)
         )
         pending_result = await uow._session.execute(stmt_pending)
         question_list = list(pending_result.scalars().unique())
 
-        if len(question_list) == 0:
-            if exam_user.status == models.ExamStatus.FINISHED:
-                logger.warning(
-                    "Exam is already done and it's running again.",
-                    extra={"result_id": str(data.result_id)},
-                )
-                return fastapi.Response(status_code=200)
+        if len(question_list) == 0 and exam_user.status != models.ExamStatus.FINISHED:
             exam_user.status = models.ExamStatus.FINISHED
 
         question = await uow.question_repository.get(user_question.question_id)
@@ -635,6 +624,23 @@ async def process(  # noqa: PLR0912, PLR0915
         )
         exam_user.user_rating = user_rating
 
+        is_ai_evaluated = question.type in {
+            models.QuestionType.UNDERSTANDING_CHECK,
+            models.QuestionType.LOGICAL_SITUATIONS,
+            models.QuestionType.SHORT_EXPLANATIONS,
+            models.QuestionType.SPECIFIC_KNOWLEDGE,
+        }
+        bq_question_amount_words = (
+            (1 if ai_is_correct is not None else 0)
+            if is_ai_evaluated
+            else len(data.words)
+        )
+        bq_response_amount_hits = (
+            (1 if ai_is_correct is True else 0)
+            if is_ai_evaluated
+            else user_question.right_count
+        )
+        now_ts = helpers.time_now()
         result_data = UserResult(
             school_uuid=user_question.organization_id,
             class_grade=user_question.group.series.name,
@@ -645,11 +651,11 @@ async def process(  # noqa: PLR0912, PLR0915
             exam_grade=user_question.group.series.name,
             exam_name=user_question.exam.name,
             exam_uuid=user_question.exam_id,
-            question_amount_words=len(data.words),
+            question_amount_words=bq_question_amount_words,
             question_uuid=user_question.question_id,
             question_words=data.words,
-            response_amount_hits=user_question.right_count,
-            response_timestamp=helpers.time_now(),
+            response_amount_hits=bq_response_amount_hits,
+            response_timestamp=now_ts,
             response_words=user_question.result,
             school_city=user_question.organization.city,
             school_name=user_question.organization.name,
@@ -659,13 +665,30 @@ async def process(  # noqa: PLR0912, PLR0915
             student_uuid=user_question.user_id,
             student_customer_id=user_question.user.customer_id,
             user_rating=user_rating,
+            result_uuid=user_question.id,
+            question_type=question.type.value,
+            question_name=question.name,
+            ai_is_correct=user_question.ai_is_correct,
+            ai_feedback=user_question.ai_feedback,
+            user_accuracy=user_question.user_accuracy,
+            total_accuracy=user_question.total_accuracy,
+            exam_user_status=exam_user.status.value,
+            synced_at=now_ts,
         )
+        await uow.commit()
+
+    try:
         if err := await analytical.save(result_data):
             logger.warning(
                 "Could not save to bigquery.",
                 extra={"result_id": str(data.result_id), "errors": err},
             )
-        await uow.commit()
+    except Exception:
+        logger.warning(
+            "Exception saving processed result to bigquery.",
+            extra={"result_id": str(data.result_id)},
+            exc_info=True,
+        )
     return fastapi.Response(status_code=200)
 
 

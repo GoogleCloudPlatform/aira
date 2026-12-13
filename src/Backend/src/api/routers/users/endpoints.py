@@ -4,16 +4,19 @@ Module containing all endpoints related to user services
 
 from __future__ import annotations
 
+import dataclasses
 import json
-import re
+import logging
 import uuid
 from datetime import datetime
 
 import fastapi
 import fastapi_injector
+import sqlalchemy as sa
 from passlib import context
 
-from api import dependencies, errors, models, ports, typings
+from api import dependencies, errors, helpers, models, ports, typings
+from api.domain import dashboard as dashboard_domain
 from api.helpers import auth, data
 from api.helpers import session_manager as sess_mg
 from api.helpers.schemas import AnalyticalResult as UserResult
@@ -21,6 +24,11 @@ from api.helpers.schemas import ImportData, ImportType, ListSchema
 from api.routers.exams import schemas as exam_schemas
 
 from . import crud, schemas
+
+logger = logging.getLogger(__name__)
+_ANALYTICAL_FIELDS: frozenset[str] = frozenset(
+    field.name for field in dataclasses.fields(UserResult)
+)
 
 router = fastapi.APIRouter(tags=["users"])
 
@@ -212,7 +220,11 @@ async def list_resources_with_exams(
 
 @router.get(
     "/dashboard",
-    dependencies=[fastapi.Security(auth.get_token, scopes=["admin", "exam.list"])],
+    dependencies=[
+        fastapi.Security(
+            auth.get_token, scopes=["admin", "exam.list", "dashboard.viewer", "user"]
+        )
+    ],
 )
 async def list_dashboard(
     request: fastapi.Request,
@@ -233,38 +245,52 @@ async def list_dashboard(
     exam_end_date: datetime | None = fastapi.Query(default=None),
 ) -> list[UserResult]:
     current_session = await session_manager.get_current_session()
-    if "admin" not in current_session.user.role.scopes:
+    scopes = set(current_session.user.role.scopes or [])
+    student_uuid: str | None = None
+
+    if "admin" in scopes:
+        pass
+    elif "exam.list" in scopes or "dashboard.viewer" in scopes:
+        assigned_groups = {str(gp.id) for gp in (current_session.user.groups or [])}
+        assigned_orgs = {
+            str(org.id) for org in (current_session.user.organizations or [])
+        }
+        if not assigned_groups or not assigned_orgs:
+            return []
         groups = (
-            [
-                str(gp.id)
-                for gp in current_session.user.groups
-                if not groups or gp.id in groups
-            ]
-            if current_session.user.groups
-            else None
+            sorted(assigned_groups.intersection(groups))
+            if groups is not None
+            else sorted(assigned_groups)
         )
         organizations = (
-            [
-                str(org.id)
-                for org in current_session.user.organizations
-                if not organizations or org.id in organizations
-            ]
-            if current_session.user.organizations
-            else None
+            sorted(assigned_orgs.intersection(organizations))
+            if organizations is not None
+            else sorted(assigned_orgs)
         )
+        if not groups or not organizations:
+            return []
+    elif "user" in scopes:
+        student_uuid = str(current_session.user_id)
+        groups = None
+        organizations = None
+    else:
+        raise errors.Forbidden()
+
+    rows = await analytical.get_student_results(
+        school_region=school_region,
+        school_city=school_city,
+        exam_name=exam_name,
+        school_name=school_name,
+        class_name=class_name,
+        exam_start_date=exam_start_date,
+        exam_end_date=exam_end_date,
+        organizations=organizations,
+        groups=groups,
+        student_uuid=student_uuid,
+    )
     return [
-        UserResult(**result)
-        for result in await analytical.get_student_results(
-            school_region=school_region,
-            school_city=school_city,
-            exam_name=exam_name,
-            school_name=school_name,
-            class_name=class_name,
-            exam_start_date=exam_start_date,
-            exam_end_date=exam_end_date,
-            organizations=organizations,
-            groups=groups,
-        )
+        UserResult(**{k: v for k, v in result.items() if k in _ANALYTICAL_FIELDS})
+        for result in rows
     ]
 
 
@@ -594,7 +620,7 @@ async def list_exams_to_process(
     "/{user_id}/exams-results",
     dependencies=[
         fastapi.Security(
-            auth.get_token, scopes=["user.impersonate", "user.list", "user"]
+            auth.get_token, scopes=["admin", "user.impersonate", "user.list", "user"]
         )
     ],
 )
@@ -609,6 +635,7 @@ async def list_exams_with_results(
     list_personifiable: ports.ListPersonifiableUsers = fastapi_injector.Injected(
         ports.ListPersonifiableUsers
     ),
+    get_user: ports.GetUser = fastapi_injector.Injected(ports.GetUser),
 ) -> list[exam_schemas.Exam]:
     """
     List exams results.
@@ -619,7 +646,11 @@ async def list_exams_with_results(
     """
     session = await session_manager.get_current_session()
     scopes = session.user.role.scopes
-    if "user" in scopes and user_id == session.user_id:
+    group_id: uuid.UUID | None
+    if "admin" in scopes:
+        await get_user(user_id=user_id)
+        group_id = None
+    elif "user" in scopes and user_id == session.user_id:
         if not session.user.groups:
             raise errors.NotFound("group")
         group_id = session.user.groups[0].id
@@ -711,13 +742,35 @@ async def get_questions(
     ]
 
 
+def _grade_multiple_choice_answers(
+    question_answers: list[dict[str, object]] | None,
+    selected_answers: list[str],
+) -> tuple[int, int, bool, float, float]:
+    correct_answers: set[str] = set()
+    if question_answers is not None:
+        for question_answer in question_answers:
+            ans_text = question_answer.get("answer")
+            if question_answer.get("is_correct") and ans_text is not None:
+                correct_answers.add(str(ans_text))
+    total_correct = len(correct_answers)
+    selected_set = {str(ans) for ans in selected_answers}
+    right_count = len(selected_set.intersection(correct_answers))
+    wrong_count = len(selected_set.difference(correct_answers))
+    is_correct = bool(
+        total_correct > 0 and right_count == total_correct and wrong_count == 0
+    )
+    user_accuracy = right_count / len(selected_set) if selected_set else 0.0
+    total_accuracy = right_count / total_correct if total_correct > 0 else 0.0
+    return total_correct, right_count, is_correct, user_accuracy, total_accuracy
+
+
 @router.post(
     "/{user_id}/exams/{exam_id}/questions/{question_id}",
     dependencies=[
         fastapi.Security(auth.get_token, scopes=["user", "user.impersonate"])
     ],
 )
-async def send_question_data(
+async def send_question_data(  # noqa: PLR0912, PLR0915
     session_manager: sess_mg.SessionManager = fastapi.Depends(
         dependencies.get_session_manager
     ),
@@ -744,6 +797,9 @@ async def send_question_data(
     list_pending_questions: ports.ListPendingQuestions = fastapi_injector.Injected(
         ports.ListPendingQuestions
     ),
+    analytical: ports.AnalyticalResult = fastapi_injector.Injected(
+        ports.AnalyticalResult
+    ),
 ) -> fastapi.Response:
     """
     Answer a pending question.
@@ -752,6 +808,7 @@ async def send_question_data(
 
     :param list_pending_questions: implementation of questions list.
     """
+    del list_pending_questions
     user_session = await session_manager.get_current_session()
     scopes = user_session.user.role.scopes
     if "user" in scopes and user_id == user_session.user_id:
@@ -776,28 +833,34 @@ async def send_question_data(
         organization_id = user_tb_imp.organization_id
     else:
         raise errors.Forbidden()
-    async with uow_builder() as uow:
-        question_data = await get_pending(user_id, group_id, exam_id, question_id)
-        if not question_data:
-            raise fastapi.HTTPException(
-                status_code=400,
-                detail="You already finished this exam/question",
-            )
 
-        if not (
-            exam_user := await get_exam_user(
-                user_id=user_id, exam_id=exam_id, group_id=group_id
-            )
-        ):
+    question_data = await get_pending(user_id, group_id, exam_id, question_id)
+    if not question_data:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail="You already finished this exam/question",
+        )
+    del get_exam_user
+
+    mc_analytical_row: UserResult | None = None
+    async with uow_builder() as uow:
+        stmt_lock = (
+            sa.select(models.ExamUser)
+            .where(models.ExamUser.exam_id == exam_id)
+            .where(models.ExamUser.user_id == user_id)
+            .with_for_update()
+        )
+        exam_user = (
+            await uow._session.execute(stmt_lock)
+        ).unique().scalars().one_or_none()
+        if exam_user is None:
             exam_user = models.ExamUser(
                 exam_id=exam_id,
                 user_id=user_id,
                 status=models.ExamStatus.IN_PROGRESS,
             )
             await uow.exam_user_repository.create(exam_user)
-        else:
-            exam_user = await uow.merge(exam_user)
-        assert exam_user
+
         exam_user_question = models.ExamUserQuestion(
             ai_is_correct=None,
             ai_feedback=None,
@@ -814,27 +877,89 @@ async def send_question_data(
         )
         await uow.euq_repository.create(exam_user_question)
 
-        text_list = re.sub(
-            r"\s+", " ", re.sub(r"[\[\]\.,\(\)!-\?]", "", question_data.data)
-        ).split(" ")
+        text_list = dashboard_domain.extract_question_words(question_data.data)
 
         match question_data.type:
             case models.QuestionType.MULTIPLE_CHOICE:
-                exam_user_question.result = body.answers if body.answers else []
-                right_count = 0
-                total_correct = 0
-                if question_data.answers is not None and body.answers is not None:
-                    for question_answer in question_data.answers:
-                        if question_answer.get("is_correct"):
-                            total_correct += 1
-                            if question_answer.get("answer") in body.answers:
-                                right_count += 1
+                selected_answers = list(body.answers) if body.answers else []
+                exam_user_question.result = selected_answers
+                (
+                    total_correct,
+                    right_count,
+                    is_correct,
+                    user_acc,
+                    total_acc,
+                ) = _grade_multiple_choice_answers(
+                    question_data.answers, selected_answers
+                )
                 exam_user_question.right_count = right_count
-                exam_user_question.ai_is_correct = bool(right_count == total_correct)
+                exam_user_question.ai_is_correct = is_correct
+                exam_user_question.user_accuracy = user_acc
+                exam_user_question.total_accuracy = total_acc
                 exam_user_question.status = models.ExamStatus.FINISHED
-                question_list = await list_pending_questions(user_id, group_id, exam_id)
-                if len(question_list) == 1:
+                await uow.flush()
+
+                stmt_pending = (
+                    sa.select(models.Question.id)
+                    .outerjoin(
+                        models.ExamUserQuestion,
+                        sa.and_(
+                            models.ExamUserQuestion.question_id == models.Question.id,
+                            models.ExamUserQuestion.user_id == user_id,
+                            models.ExamUserQuestion.exam_id == exam_id,
+                        ),
+                    )
+                    .where(models.Question.exam_id == exam_id)
+                    .where(
+                        sa.or_(
+                            models.ExamUserQuestion.user_id.is_(None),
+                            models.ExamUserQuestion.status
+                            != models.ExamStatus.FINISHED,
+                        )
+                    )
+                )
+                remaining_ids = list(
+                    (await uow._session.execute(stmt_pending)).scalars().all()
+                )
+                if len(remaining_ids) == 0:
                     exam_user.status = models.ExamStatus.FINISHED
+
+                loaded_euq = await uow.result_repository.get(exam_user_question.id)
+                now_ts = helpers.time_now()
+                mc_analytical_row = UserResult(
+                    school_uuid=loaded_euq.organization_id,
+                    class_grade=loaded_euq.group.series.name,
+                    class_name=loaded_euq.group.name,
+                    class_uuid=loaded_euq.group_id,
+                    exam_end_date=loaded_euq.exam.end_date,
+                    exam_start_date=loaded_euq.exam.start_date,
+                    exam_grade=loaded_euq.group.series.name,
+                    exam_name=loaded_euq.exam.name,
+                    exam_uuid=loaded_euq.exam_id,
+                    question_amount_words=total_correct,
+                    question_uuid=loaded_euq.question_id,
+                    question_words=text_list,
+                    response_amount_hits=right_count,
+                    response_timestamp=now_ts,
+                    response_words=selected_answers,
+                    school_city=loaded_euq.organization.city,
+                    school_name=loaded_euq.organization.name,
+                    school_region=loaded_euq.organization.region,
+                    school_state=loaded_euq.organization.state,
+                    student_name=loaded_euq.user.name,
+                    student_uuid=loaded_euq.user_id,
+                    student_customer_id=loaded_euq.user.customer_id,
+                    user_rating=exam_user.user_rating,
+                    result_uuid=loaded_euq.id,
+                    question_type=question_data.type.value,
+                    question_name=question_data.name,
+                    ai_is_correct=loaded_euq.ai_is_correct,
+                    ai_feedback=loaded_euq.ai_feedback,
+                    user_accuracy=loaded_euq.user_accuracy,
+                    total_accuracy=loaded_euq.total_accuracy,
+                    exam_user_status=exam_user.status.value,
+                    synced_at=now_ts,
+                )
             case _:
                 await publisher.publish(
                     exam_schemas.QuestionMessage(
@@ -850,4 +975,21 @@ async def send_question_data(
                     topic=settings.get("pubsub_convert_topic"),
                 )
         await uow.commit()
+
+    if mc_analytical_row is not None:
+        try:
+            if err := await analytical.save(mc_analytical_row):
+                logger.warning(
+                    "Could not save multiple-choice result to bigquery.",
+                    extra={
+                        "result_id": str(mc_analytical_row.result_uuid),
+                        "errors": err,
+                    },
+                )
+        except Exception:
+            logger.warning(
+                "Exception saving multiple-choice result to bigquery.",
+                extra={"result_id": str(mc_analytical_row.result_uuid)},
+                exc_info=True,
+            )
     return fastapi.Response(status_code=fastapi.status.HTTP_201_CREATED)

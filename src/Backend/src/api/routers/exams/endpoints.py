@@ -247,11 +247,15 @@ async def _resolve_authorized_exam_groups(
     session: models.Session,
     target_user_id: uuid.UUID,
     get_user_query: ports.GetUser,
-) -> list[uuid.UUID]:
+) -> list[uuid.UUID] | None:
     """Resolve group IDs the caller is authorized to view for `target_user_id`."""
     role_scopes = (
         session.user.role.scopes if session.user and session.user.role else []
     )
+    if "admin" in role_scopes:
+        await get_user_query(user_id=target_user_id)
+        return None
+
     has_exam_list = "exam.list" in role_scopes
     has_user = "user" in role_scopes
     if not has_exam_list and not has_user:
@@ -287,7 +291,9 @@ async def _resolve_authorized_exam_groups(
 
 @router.get(
     "/{exam_id}/users/{user_id}",
-    dependencies=[fastapi.Security(auth.get_token, scopes=["exam.list", "user"])],
+    dependencies=[
+        fastapi.Security(auth.get_token, scopes=["admin", "exam.list", "user"])
+    ],
 )
 async def get_user_exam(
     get_user_exam: ports.GetUsersExamDetails = fastapi_injector.Injected(
