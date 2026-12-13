@@ -2,8 +2,8 @@
     "home": {      
         "messages": {
             "hello_message": "Hola",
-            "welcome__message": "Bienvenido a AIRA, nuestra plataforma para la evaluación de la competencia lectora en portugués.",
-            "welcome__message_saber": "Bienvenido a Le.ia, su plataforma de inteligencia artificial para la evaluación de lectura y pronunciación en portugués.",
+            "welcome__message": "Bienvenido a AIRA, nuestra plataforma para la evaluación de la competencia lectora y tecnica.",
+            "welcome__message_saber": "Bienvenido a AIRA, su plataforma de inteligencia artificial para la evaluación de lectura y pronunciación en portugués.",
             "lia_message": "AIRA es un experimento de Google Cloud, diseñado para proporcionar resultados de fluidez lectora a estudiantes de todas las edades a gran escala, utilizando análisis de datos en tiempo real e inteligencia artificial."
         },
         "profiles": {

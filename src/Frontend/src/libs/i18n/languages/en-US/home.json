@@ -2,8 +2,8 @@
     "home": {      
         "messages": {
             "hello_message": "Hello",
-            "welcome__message": "Welcome to AIRA, our platform for assessing reading proficiency in Portuguese.",
-            "welcome__message_saber": "Welcome to Le.ia, your artificial intelligence platform for reading and pronunciation assessment in Portuguese.",
+            "welcome__message": "Welcome to AIRA, our platform for assessing reading and technical proficiency.",
+            "welcome__message_saber": "Welcome to AIRA, your artificial intelligence platform for reading and pronunciation assessment in Portuguese.",
             "lia_message": "AIRA is a Google Cloud experiment, designed to provide reading fluency results to students of all ages at scale, using real-time data analysis and artificial intelligence."
         },
         "profiles": {
