@@ -86,6 +86,15 @@ class AnalyticalResult:  # pylint: disable=too-many-instance-attributes
     response_amount_hits: int
     response_timestamp: datetime.datetime
     user_rating: models.UserRating | None
+    result_uuid: uuid.UUID | None = None
+    question_type: str | None = None
+    question_name: str | None = None
+    ai_is_correct: bool | None = None
+    ai_feedback: str | None = None
+    user_accuracy: float | None = None
+    total_accuracy: float | None = None
+    exam_user_status: str | None = None
+    synced_at: datetime.datetime | None = None
 
 
 class ImportType(enum.StrEnum):

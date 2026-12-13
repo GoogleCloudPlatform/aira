@@ -9,6 +9,7 @@ import typing
 from api import db, ports
 
 from . import (
+    dashboard_settings,
     exam,
     group,
     organization,
@@ -37,6 +38,7 @@ class UnitOfWorkBuilder(ports.UnitOfWorkBuilder):
         question_repository: ports.QuestionRepository | None = None,
         result_repository: ports.ResultRepository | None = None,
         reference_material_repository: ports.ReferenceMaterialRepository | None = None,
+        dashboard_settings_repository: ports.DashboardSettingsRepository | None = None,
     ) -> None:
         self.call_count = 0
         self.user_repository = user_repository or user.UserRepository()
@@ -55,6 +57,10 @@ class UnitOfWorkBuilder(ports.UnitOfWorkBuilder):
             reference_material_repository
             or reference_material.ReferenceMaterialRepository()
         )
+        self.dashboard_settings_repository = (
+            dashboard_settings_repository
+            or dashboard_settings.DashboardSettingsRepository()
+        )
 
     async def _create(self) -> ports.UnitOfWork:
         self.call_count += 1
@@ -68,6 +74,7 @@ class UnitOfWorkBuilder(ports.UnitOfWorkBuilder):
             question_repository=self.question_repository,
             result_repository=self.result_repository,
             reference_material_repository=self.reference_material_repository,
+            dashboard_settings_repository=self.dashboard_settings_repository,
         )
 
 
@@ -87,6 +94,7 @@ class UnitOfWork(ports.UnitOfWork):
         question_repository: ports.QuestionRepository,
         result_repository: ports.ResultRepository,
         reference_material_repository: ports.ReferenceMaterialRepository,
+        dashboard_settings_repository: ports.DashboardSettingsRepository,
     ) -> None:
         self.user_repository = user_repository
         self.session_repository = session_repository
@@ -97,6 +105,7 @@ class UnitOfWork(ports.UnitOfWork):
         self.question_repository = question_repository
         self.result_repository = result_repository
         self.reference_material_repository = reference_material_repository
+        self.dashboard_settings_repository = dashboard_settings_repository
         self.closed = False
         self.committed = False
 

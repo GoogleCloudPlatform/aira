@@ -104,7 +104,7 @@ def test_alembic_revision_chain_remains_single_head() -> None:
     config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
     script_dir = ScriptDirectory.from_config(config)
 
-    assert script_dir.get_heads() == ["f1b8c3d4e5a6"]
+    assert script_dir.get_heads() == ["g2c9d4e5f6b7"]
 
     legacy_rev = script_dir.get_revision("818ae2edd204")
     assert legacy_rev is not None

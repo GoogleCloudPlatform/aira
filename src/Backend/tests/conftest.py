@@ -97,10 +97,61 @@ class MockAnalyticalResult(ports.AnalyticalResult):
 
     def __init__(self) -> None:
         self.saved: list[typing.Any] = []
+        self.rows: list[dict[str, typing.Any]] = []
+        self.schema_ensured: bool = False
+        self.fail_queries: bool = False
+
+    def _to_row_dict(self, result: typing.Any) -> dict[str, typing.Any]:
+        import dataclasses
+        import json
+        from api import helpers
+
+        if isinstance(result, dict):
+            return dict(result)
+        return json.loads(
+            json.dumps(dataclasses.asdict(result), cls=helpers.CustomEncoder)
+        )
 
     async def save(self, result: typing.Any) -> typing.Sequence[dict[str, typing.Any]]:
         self.saved.append(result)
+        self.rows.append(self._to_row_dict(result))
         return []
+
+    async def ensure_schema(self) -> None:
+        self.schema_ensured = True
+
+    async def save_batch(self, results: typing.Sequence[typing.Any]) -> int:
+        for item in results:
+            self.saved.append(item)
+            self.rows.append(self._to_row_dict(item))
+        return len(results)
+
+    async def get_existing_sync_fingerprints(
+        self,
+    ) -> dict[tuple[str, str, str], tuple[typing.Any, ...]]:
+        from api.domain import dashboard as dashboard_domain
+
+        if self.fail_queries:
+            from api import errors
+
+            raise errors.DashboardQueryError()
+        best: dict[tuple[str, str, str], tuple[typing.Any, dict[str, typing.Any]]] = {}
+        for row in self.rows:
+            key = (
+                str(row.get("student_uuid")),
+                str(row.get("exam_uuid")),
+                str(row.get("question_uuid")),
+            )
+            sort_k = (
+                str(row.get("synced_at") or row.get("response_timestamp") or ""),
+                str(row.get("response_timestamp") or ""),
+                str(row.get("result_uuid") or ""),
+            )
+            if key not in best or sort_k > best[key][0]:
+                best[key] = (sort_k, row)
+        return {
+            k: dashboard_domain.row_sync_fingerprint(v[1]) for k, v in best.items()
+        }
 
     async def get_student_results(
         self,
@@ -113,8 +164,123 @@ class MockAnalyticalResult(ports.AnalyticalResult):
         exam_end_date: datetime.datetime | None = None,
         organizations: list[str] | None = None,
         groups: list[str] | None = None,
+        student_uuid: str | None = None,
     ) -> typing.Sequence[dict[str, typing.Any]]:
-        return []
+        if organizations is not None and len(organizations) == 0:
+            return []
+        if groups is not None and len(groups) == 0:
+            return []
+        out: list[dict[str, typing.Any]] = []
+        for row in self.rows:
+            if school_region and row.get("school_region") != school_region:
+                continue
+            if school_city and row.get("school_city") != school_city:
+                continue
+            if exam_name and row.get("exam_name") != exam_name:
+                continue
+            if school_name and row.get("school_name") != school_name:
+                continue
+            if class_name and row.get("class_name") != class_name:
+                continue
+            if organizations is not None and str(row.get("school_uuid")) not in organizations:
+                continue
+            if groups is not None and str(row.get("class_uuid")) not in groups:
+                continue
+            if student_uuid is not None and str(row.get("student_uuid")) != student_uuid:
+                continue
+            out.append(dict(row))
+        return out
+
+    async def get_dashboard_overview(
+        self,
+        scope: typing.Any,
+        filters: typing.Any,
+        kpi_config: typing.Any,
+    ) -> dict[str, typing.Any]:
+        from api import errors
+        from api.domain import dashboard as dashboard_domain
+
+        if self.fail_queries:
+            raise errors.DashboardQueryError()
+        return dashboard_domain.compute_overview_from_rows(
+            self.rows, scope, filters, kpi_config
+        )
+
+    async def list_dashboard_students(
+        self,
+        scope: typing.Any,
+        filters: typing.Any,
+        kpi_config: typing.Any,
+        *,
+        page: int,
+        page_size: int,
+        sort_by: str,
+        sort_dir: str,
+    ) -> dict[str, typing.Any]:
+        from api import errors
+        from api.domain import dashboard as dashboard_domain
+
+        if self.fail_queries:
+            raise errors.DashboardQueryError()
+        return dashboard_domain.compute_students_page_from_rows(
+            self.rows,
+            scope,
+            filters,
+            kpi_config,
+            page=page,
+            page_size=page_size,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+        )
+
+    async def get_dashboard_student_detail(
+        self,
+        scope: typing.Any,
+        student_uuid: str,
+        filters: typing.Any,
+        kpi_config: typing.Any,
+    ) -> dict[str, typing.Any]:
+        from api import errors
+        from api.domain import dashboard as dashboard_domain
+
+        if self.fail_queries:
+            raise errors.DashboardQueryError()
+        return dashboard_domain.compute_student_detail_from_rows(
+            self.rows, scope, student_uuid, filters, kpi_config
+        )
+
+    async def get_dashboard_exams_cohorts(
+        self,
+        scope: typing.Any,
+        filters: typing.Any,
+    ) -> dict[str, typing.Any]:
+        from api import errors
+        from api.domain import dashboard as dashboard_domain
+
+        if self.fail_queries:
+            raise errors.DashboardQueryError()
+        return dashboard_domain.compute_exams_cohorts_from_rows(
+            self.rows, scope, filters
+        )
+
+    async def list_dashboard_export_rows(
+        self,
+        scope: typing.Any,
+        filters: typing.Any,
+        kpi_config: typing.Any,
+        *,
+        max_rows: int,
+    ) -> list[dict[str, typing.Any]]:
+        page_data = await self.list_dashboard_students(
+            scope,
+            filters,
+            kpi_config,
+            page=1,
+            page_size=max_rows,
+            sort_by="name",
+            sort_dir="asc",
+        )
+        return list(page_data["items"])
 
 
 class MockMessagePublisher(ports.MessagePublisher):

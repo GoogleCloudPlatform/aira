@@ -26,6 +26,7 @@ from . import (
     knowledge_base,
     pedagogical_rubric,
     reference_material,
+    dashboard_settings,
 )
 
 
@@ -120,6 +121,11 @@ class UnitOfWork(ports.UnitOfWork):
         )
         self.reference_material_repository = (
             reference_material.ReferenceMaterialRepository(
+                session=session,
+            )
+        )
+        self.dashboard_settings_repository = (
+            dashboard_settings.DashboardSettingsRepository(
                 session=session,
             )
         )

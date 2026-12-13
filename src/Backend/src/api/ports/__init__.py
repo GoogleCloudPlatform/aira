@@ -5,6 +5,10 @@ Folder containing all abstract classes.
 from .analytical import AnalyticalResult
 from .auth import ExternalAuth
 from .dashboard import Dashboard
+from .dashboard_settings import (
+    DashboardSettingsRepository,
+    GetDashboardSettings,
+)
 from .data_sync import DataSyncApi
 from .exam import (
     ExamRepository,
@@ -90,6 +94,8 @@ __all__ = (
     "CityRepository",
     "CountryRepository",
     "Dashboard",
+    "DashboardSettingsRepository",
+    "GetDashboardSettings",
     "DataSyncApi",
     "ExamRepository",
     "ExternalAuth",

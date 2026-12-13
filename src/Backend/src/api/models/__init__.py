@@ -21,6 +21,7 @@ from .sessions import Session
 from .shifts import WorkShift
 from .tutorials import Tutorial
 from .users import User, UserGroup, UserOrganization, UserType
+from .dashboard_settings import DashboardSetting
 from .knowledge_base import KnowledgeBaseFile
 from .pedagogical_rubric import PedagogicalRubric, PlatformSetting
 from .reference_material import (
@@ -54,6 +55,7 @@ __all__ = (
     "UserRating",
     "UserType",
     "Tutorial",
+    "DashboardSetting",
     "KnowledgeBaseFile",
     "PedagogicalRubric",
     "PlatformSetting",

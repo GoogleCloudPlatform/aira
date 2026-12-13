@@ -55,6 +55,10 @@ class CustomEncoder(json.JSONEncoder):
         """
         if isinstance(o, uuid.UUID):
             return str(o)
+        if isinstance(o, datetime.datetime):
+            if o.tzinfo is not None:
+                o = o.astimezone(datetime.UTC)
+            return o.strftime("%Y-%m-%d %H:%M:%S.%fZ")
         if isinstance(o, datetime.date):
             return o.strftime("%Y-%m-%d %H:%M:%S.%fZ")
         return json.JSONEncoder.default(self, o)

@@ -98,5 +98,50 @@
   {
     "name": "user_rating",
     "type": "STRING"
-}
+  },
+  {
+    "name": "result_uuid",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "question_type",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "question_name",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "ai_is_correct",
+    "type": "BOOLEAN",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "ai_feedback",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "user_accuracy",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "total_accuracy",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "exam_user_status",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "synced_at",
+    "type": "TIMESTAMP",
+    "mode": "NULLABLE"
+  }
 ]

@@ -27,6 +27,7 @@ from .adapters.sqlalchemy import (
     knowledge_base,
     pedagogical_rubric,
     reference_material,
+    dashboard_settings,
 )
 from .helpers import auth, schemas, session_manager
 from .typings import SessionFactory, Settings
@@ -233,6 +234,15 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
         self, session_factory: SessionFactory
     ) -> ports.GetReferenceMaterial:
         return reference_material.GetReferenceMaterial(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_get_dashboard_settings(
+        self, session_factory: SessionFactory
+    ) -> ports.GetDashboardSettings:
+        return dashboard_settings.GetDashboardSettings(
             session_factory=session_factory,
         )
 

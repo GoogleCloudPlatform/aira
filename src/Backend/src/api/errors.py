@@ -431,3 +431,50 @@ class ReferenceMaterialInvalidState(BaseError):
             "message": detail or "Action is not allowed for the current material state.",
             "code": "reference_material_invalid_state",
         }
+
+
+class InvalidDashboardFilter(BaseError):
+    """Error raised when dashboard query filters fail validation."""
+
+    def __init__(self, detail: str | None = None) -> None:
+        self.output = {
+            "status_code": 422,
+            "message": detail or "Invalid dashboard filter parameters.",
+            "code": "invalid_dashboard_filter",
+        }
+
+
+class DashboardSyncInProgress(BaseError):
+    """Error raised when a BigQuery reconciliation sync is already running."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 409,
+            "message": "An analytics synchronization is already in progress.",
+            "code": "dashboard_sync_in_progress",
+        }
+
+
+class DashboardSyncCooldown(BaseError):
+    """Error raised when BigQuery sync is requested within the cooldown window."""
+
+    def __init__(self, retry_after_seconds: int = 60) -> None:
+        self.output = {
+            "status_code": 429,
+            "message": (
+                f"Analytics sync was recently completed. "
+                f"Try again in {retry_after_seconds} seconds."
+            ),
+            "code": "dashboard_sync_cooldown",
+        }
+
+
+class DashboardQueryError(BaseError):
+    """Sanitized error raised when an analytical BigQuery query fails."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 503,
+            "message": "Unable to load analytical dashboard data right now.",
+            "code": "dashboard_query_error",
+        }
