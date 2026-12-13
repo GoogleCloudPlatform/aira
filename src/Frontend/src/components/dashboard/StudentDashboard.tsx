@@ -328,7 +328,20 @@ const StudentDashboard: React.FC = () => {
                     </CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-3">
-                    {exams.length === 0 ? (
+                    {detailQuery.isError ? (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 p-4 dark:border-rose-900 dark:bg-rose-950/30">
+                            <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                                {t('error_loading')}
+                            </p>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => detailQuery.refetch()}
+                            >
+                                {t('retry')}
+                            </Button>
+                        </div>
+                    ) : exams.length === 0 ? (
                         <p className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">
                             {t('no_data_student')}
                         </p>
@@ -369,7 +382,7 @@ const StudentDashboard: React.FC = () => {
                                                 exam.has_full_result === true &&
                                                 studentId && (
                                                 <Link
-                                                    href={`/${locale}/users/${studentId}/results?exam_id=${exam.exam_uuid}`}
+                                                    href={`/${encodeURIComponent(locale)}/users/${encodeURIComponent(studentId)}/results?exam_id=${encodeURIComponent(exam.exam_uuid)}`}
                                                     className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700"
                                                 >
                                                     {t('drawer.view_full_result')}

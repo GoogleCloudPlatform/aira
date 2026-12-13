@@ -29,6 +29,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { SCOPE_ADMIN, SCOPE_USER, SCOPE_USER_IMPERSONATE, SCOPE_USER_LIST } from "@/constants/rbac";
 import { CATEGORY_EXAMS, MODE_CREATE, MODE_EDIT, MODE_VIEW } from "@/constants";
 import { getExamsByUserId } from "@/services/user";
+import { isValidUuid } from "@/services/dashboard";
 import { LucideFileText } from "lucide-react";
 import { ENUM_EXAM_STATUS_IN_PROGRESS } from "@/constants/enums";
 
@@ -68,11 +69,13 @@ const UserExams : React.FC<TUserExams> = ({ user_id }) => {
         }
     }, [mounted]);
 
+    const validUserId = isValidUuid(user_id);
+
     const { data, isLoading } = useQuery({ 
-        queryKey: ['user_exams', page], 
+        queryKey: ['user_exams', page, user_id], 
         queryFn: () => getExamsByUserId(user_id), 
         retryOnMount: false, retry: false,
-        enabled: mounted && canListUserExams
+        enabled: mounted && canListUserExams && validUserId
     });
 
     if (isLoading) return <SkeletonExams />;

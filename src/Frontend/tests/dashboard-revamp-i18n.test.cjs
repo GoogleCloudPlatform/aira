@@ -347,3 +347,52 @@ test("UserResultsEmptyState, UserExams, and StudentDetailDrawer prevent 401 on A
         "StudentDashboard must check exam.has_full_result before rendering full result link"
     );
 });
+
+test("Frontend dashboard hardening: UUID validation, URL encoding, search debounce, integer i18n, and tab error states", () => {
+    const dashServiceSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "services", "dashboard.ts"),
+        "utf8"
+    );
+    assert.match(dashServiceSrc, /isValidUuid/, "services/dashboard.ts must export isValidUuid");
+    assert.match(
+        dashServiceSrc,
+        /encodeURIComponent\(studentId\)/,
+        "getDashboardStudentDetail must URL-encode studentId"
+    );
+
+    const filterBarSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "dashboard", "DashboardFilterBar.tsx"),
+        "utf8"
+    );
+    assert.match(filterBarSrc, /maxLength=\{100\}/, "DashboardFilterBar search input must cap at 100 chars");
+    assert.match(filterBarSrc, /setTimeout/, "DashboardFilterBar search input must debounce");
+
+    const settingsSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "dashboard", "DashboardSettings.tsx"),
+        "utf8"
+    );
+    assert.match(
+        settingsSrc,
+        /\.int\(['"]toast\.errors\.form\.dashboard_threshold_range['"]\)/,
+        "DashboardSettings .int() must pass localized i18n key"
+    );
+    assert.match(settingsSrc, /step=\{1\}/, "DashboardSettings numeric inputs must use step={1}");
+
+    const studentsTabSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "dashboard", "StudentsTab.tsx"),
+        "utf8"
+    );
+    assert.match(studentsTabSrc, /if\s*\(isError\)/, "StudentsTab must render error state");
+
+    const cohortsTabSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "dashboard", "ExamsCohortsTab.tsx"),
+        "utf8"
+    );
+    assert.match(cohortsTabSrc, /if\s*\(isError\)/, "ExamsCohortsTab must render error state");
+
+    const userResultsSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "user-results", "UserResults.tsx"),
+        "utf8"
+    );
+    assert.match(userResultsSrc, /isValidUuid\(user_id\)/, "UserResults must validate user_id UUID");
+});

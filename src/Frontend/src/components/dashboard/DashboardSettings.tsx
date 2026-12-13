@@ -33,22 +33,22 @@ const settingsSchema = z
     .object({
         fluency_target_pct: z.coerce
             .number()
-            .int()
+            .int('toast.errors.form.dashboard_threshold_range')
             .min(1, 'toast.errors.form.dashboard_threshold_range')
             .max(100, 'toast.errors.form.dashboard_threshold_range'),
         fluency_intervention_pct: z.coerce
             .number()
-            .int()
+            .int('toast.errors.form.dashboard_threshold_range')
             .min(0, 'toast.errors.form.dashboard_threshold_range')
             .max(99, 'toast.errors.form.dashboard_threshold_range'),
         comprehension_target_pct: z.coerce
             .number()
-            .int()
+            .int('toast.errors.form.dashboard_threshold_range')
             .min(1, 'toast.errors.form.dashboard_threshold_range')
             .max(100, 'toast.errors.form.dashboard_threshold_range'),
         comprehension_intervention_pct: z.coerce
             .number()
-            .int()
+            .int('toast.errors.form.dashboard_threshold_range')
             .min(0, 'toast.errors.form.dashboard_threshold_range')
             .max(99, 'toast.errors.form.dashboard_threshold_range'),
         intervention_reading_levels: z.array(z.string()),
@@ -274,6 +274,7 @@ const DashboardSettings: React.FC = () => {
                             <Input
                                 id="fluency_target_pct"
                                 type="number"
+                                step={1}
                                 min={1}
                                 max={100}
                                 className="bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100"
@@ -293,6 +294,7 @@ const DashboardSettings: React.FC = () => {
                             <Input
                                 id="fluency_intervention_pct"
                                 type="number"
+                                step={1}
                                 min={0}
                                 max={99}
                                 className="bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100"
@@ -312,6 +314,7 @@ const DashboardSettings: React.FC = () => {
                             <Input
                                 id="comprehension_target_pct"
                                 type="number"
+                                step={1}
                                 min={1}
                                 max={100}
                                 className="bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100"
@@ -331,6 +334,7 @@ const DashboardSettings: React.FC = () => {
                             <Input
                                 id="comprehension_intervention_pct"
                                 type="number"
+                                step={1}
                                 min={0}
                                 max={99}
                                 className="bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100"

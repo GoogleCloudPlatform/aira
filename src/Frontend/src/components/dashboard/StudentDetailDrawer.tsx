@@ -40,10 +40,14 @@ const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
     const params = useParams();
     const locale = String(params?.locale ?? 'pt-BR');
 
+    const hasDateError = Boolean(
+        filters.start_date && filters.end_date && filters.start_date > filters.end_date
+    );
+
     const { data, isLoading, isError, refetch } = useQuery({
         queryKey: ['dashboard', 'student-detail', studentId, filters],
         queryFn: () => getDashboardStudentDetail(studentId as string, filters),
-        enabled: Boolean(studentId),
+        enabled: Boolean(studentId) && !hasDateError,
         retry: false,
         refetchOnWindowFocus: false,
     });
@@ -169,7 +173,7 @@ const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                                                     canDrillDown &&
                                                     studentId && (
                                                     <Link
-                                                        href={`/${locale}/users/${studentId}/results?exam_id=${exam.exam_uuid}`}
+                                                        href={`/${encodeURIComponent(locale)}/users/${encodeURIComponent(studentId)}/results?exam_id=${encodeURIComponent(exam.exam_uuid)}`}
                                                         className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
                                                     >
                                                         {t('drawer.view_full_result')}

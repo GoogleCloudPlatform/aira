@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { toast } from 'react-toastify';
@@ -52,10 +52,10 @@ const EducatorDashboard: React.FC = () => {
         filters.start_date && filters.end_date && filters.start_date > filters.end_date
     );
 
-    const handleFiltersChange = (next: IDashboardFilters) => {
+    const handleFiltersChange = useCallback((next: IDashboardFilters) => {
         setFilters(next);
         setPage(1);
-    };
+    }, []);
 
     const handleResetFilters = () => {
         setFilters({});
@@ -108,9 +108,10 @@ const EducatorDashboard: React.FC = () => {
     const handleExportCsv = async () => {
         if (hasDateError || isExporting) return;
         setIsExporting(true);
+        let url: string | null = null;
         try {
             const blob = await exportDashboardCsv(filters);
-            const url = window.URL.createObjectURL(blob);
+            url = window.URL.createObjectURL(blob);
             const anchor = document.createElement('a');
             const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
             anchor.href = url;
@@ -118,10 +119,12 @@ const EducatorDashboard: React.FC = () => {
             document.body.appendChild(anchor);
             anchor.click();
             anchor.remove();
-            window.URL.revokeObjectURL(url);
         } catch {
             toast.error(t('toast.errors.loading.error_exporting_dashboard'));
         } finally {
+            if (url) {
+                window.URL.revokeObjectURL(url);
+            }
             setIsExporting(false);
         }
     };
@@ -202,6 +205,21 @@ const EducatorDashboard: React.FC = () => {
                 onReset={handleResetFilters}
                 showSchoolFilter={showSchoolFilter}
             />
+
+            {overviewQuery.isError && overviewQuery.data && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 dark:border-rose-900 dark:bg-rose-950/30">
+                    <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                        {t('dashboard.error_loading')}
+                    </p>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => overviewQuery.refetch()}
+                    >
+                        {t('dashboard.retry')}
+                    </Button>
+                </div>
+            )}
 
             {kpis && (
                 <div
@@ -351,6 +369,7 @@ const EducatorDashboard: React.FC = () => {
                         data={studentsQuery.data}
                         kpiSettings={kpiSettings}
                         isLoading={studentsQuery.isLoading}
+                        isError={studentsQuery.isError}
                         isPlaceholderData={studentsQuery.isPlaceholderData}
                         page={page}
                         sortBy={sortBy}
@@ -358,6 +377,7 @@ const EducatorDashboard: React.FC = () => {
                         onPageChange={setPage}
                         onSortChange={handleSortChange}
                         onSelectStudent={setSelectedStudentId}
+                        onRetry={() => studentsQuery.refetch()}
                     />
                 </TabsContent>
 
@@ -366,7 +386,9 @@ const EducatorDashboard: React.FC = () => {
                         data={cohortsQuery.data}
                         roleView={roleView}
                         isLoading={cohortsQuery.isLoading}
+                        isError={cohortsQuery.isError}
                         isPlaceholderData={cohortsQuery.isPlaceholderData}
+                        onRetry={() => cohortsQuery.refetch()}
                     />
                 </TabsContent>
             </Tabs>

@@ -8,6 +8,7 @@ import { isEmpty } from "lodash";
 import { usePaginationStore } from "@/store/pagination";
 import { IPaginationStore } from "@/interfaces/store";
 import { getExamsResultsByUserId, getUserById, } from "@/services/user";
+import { isValidUuid } from "@/services/dashboard";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { IExam } from "@/interfaces/exam";
 import { toast } from "react-toastify";
@@ -36,11 +37,13 @@ const UserResults : React.FC<TUserResults> = ({ user_id }) => {
     const t = useTranslations();
     const { page, query, page_size, setPagination } : IPaginationStore = usePaginationStore();
 
+    const validUserId = isValidUuid(user_id);
+
     const { data, isLoading, error } = useQuery({ 
         queryKey: [CATEGORY_USER_EXAMS, page, user_id], 
         queryFn: () => getExamsResultsByUserId(user_id), 
         retryOnMount: false, retry: false,
-        enabled: mounted
+        enabled: mounted && validUserId
     });
 
     const { data: userData } = useQuery({
@@ -48,7 +51,7 @@ const UserResults : React.FC<TUserResults> = ({ user_id }) => {
         queryFn: () => getUserById(user_id),
         retryOnMount: false,
         retry: false,
-        enabled: mounted && hasScopePermission([SCOPE_ADMIN])
+        enabled: mounted && validUserId && hasScopePermission([SCOPE_ADMIN])
     });
 
     useEffect(() => {

@@ -13,6 +13,12 @@ import {
     TDashboardSortDir,
 } from '@/interfaces/dashboard';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidUuid(value?: string | null): boolean {
+    return Boolean(value && UUID_RE.test(value));
+}
+
 export function buildDashboardQueryString(
     params: Record<string, string | number | string[] | undefined | null>
 ): string {
@@ -80,9 +86,13 @@ export async function getDashboardStudentDetail(
     studentId: string,
     filters?: Pick<IDashboardFilters, 'exam_id' | 'start_date' | 'end_date'>
 ): Promise<IDashboardStudentDetail> {
-    const url = withQuery(`${ENDPOINT_DASHBOARD_V2}/students/${studentId}`, {
-        ...(filters ?? {}),
-    });
+    if (!isValidUuid(studentId)) {
+        throw new Error('Invalid student identifier');
+    }
+    const url = withQuery(
+        `${ENDPOINT_DASHBOARD_V2}/students/${encodeURIComponent(studentId)}`,
+        { ...(filters ?? {}) }
+    );
     const response = await api.get<IDashboardStudentDetail>(url);
     if (!response?.data) {
         throw new Error('Empty student detail response');

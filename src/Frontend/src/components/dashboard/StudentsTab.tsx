@@ -26,6 +26,7 @@ interface StudentsTabProps {
     data?: IDashboardStudentsPage;
     kpiSettings?: IDashboardSettings;
     isLoading: boolean;
+    isError?: boolean;
     isPlaceholderData: boolean;
     page: number;
     sortBy: TDashboardSortBy;
@@ -33,12 +34,14 @@ interface StudentsTabProps {
     onPageChange: (nextPage: number) => void;
     onSortChange: (column: TDashboardSortBy) => void;
     onSelectStudent: (studentId: string) => void;
+    onRetry?: () => void;
 }
 
 const StudentsTab: React.FC<StudentsTabProps> = ({
     data,
     kpiSettings,
     isLoading,
+    isError,
     isPlaceholderData,
     page,
     sortBy,
@@ -46,6 +49,7 @@ const StudentsTab: React.FC<StudentsTabProps> = ({
     onPageChange,
     onSortChange,
     onSelectStudent,
+    onRetry,
 }) => {
     const t = useTranslations('dashboard');
 
@@ -89,6 +93,23 @@ const StudentsTab: React.FC<StudentsTabProps> = ({
             <div className="flex h-48 items-center justify-center">
                 <Loading style="vertical" text={true} />
             </div>
+        );
+    }
+
+    if (isError) {
+        return (
+            <Card className="border-rose-200 bg-rose-50 dark:border-rose-900 dark:bg-rose-950/30">
+                <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                        {t('error_loading')}
+                    </p>
+                    {onRetry && (
+                        <Button size="sm" variant="outline" onClick={onRetry}>
+                            {t('retry')}
+                        </Button>
+                    )}
+                </CardContent>
+            </Card>
         );
     }
 

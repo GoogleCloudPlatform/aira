@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { RotateCcw, Search } from 'lucide-react';
 import { IDashboardFilterOptions, IDashboardFilters } from '@/interfaces/dashboard';
@@ -35,6 +35,27 @@ const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
 
     const selectedSchoolId = filters.school_ids?.[0] ?? ALL_VALUE;
     const selectedClassId = filters.class_ids?.[0] ?? ALL_VALUE;
+    const [searchText, setSearchText] = useState<string>(filters.q ?? '');
+    const latestFiltersRef = useRef(filters);
+    latestFiltersRef.current = filters;
+
+    useEffect(() => {
+        setSearchText(filters.q ?? '');
+    }, [filters.q]);
+
+    useEffect(() => {
+        const trimmed = searchText.trim() || undefined;
+        if (trimmed === (latestFiltersRef.current.q || undefined)) {
+            return;
+        }
+        const timer = window.setTimeout(() => {
+            onChange({
+                ...latestFiltersRef.current,
+                q: trimmed,
+            });
+        }, 300);
+        return () => window.clearTimeout(timer);
+    }, [searchText, onChange]);
 
     const availableClasses = useMemo(() => {
         const all = options?.classes ?? [];
@@ -214,14 +235,10 @@ const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
                         <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
                         <Input
                             type="text"
-                            value={filters.q ?? ''}
+                            maxLength={100}
+                            value={searchText}
                             placeholder={t('filters.search_student')}
-                            onChange={(e) =>
-                                onChange({
-                                    ...filters,
-                                    q: e.target.value || undefined,
-                                })
-                            }
+                            onChange={(e) => setSearchText(e.target.value)}
                             className="bg-white pl-8 text-slate-900 dark:bg-slate-950 dark:text-slate-100"
                         />
                     </div>
