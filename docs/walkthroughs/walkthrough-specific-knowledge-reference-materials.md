@@ -74,3 +74,37 @@ Each slice followed **RED → GREEN → VERIFY → COMMIT** with isolated atomic
 - **Frontend Lint (`cd src/Frontend && pnpm lint`):** **`0` errors** (only 2 pre-existing `react-hooks/exhaustive-deps` warnings in untouched code).
 - **Frontend Type-Check (`cd src/Frontend && pnpm exec tsc --noEmit`):** **`0` errors**.
 - **Frontend Production Build (`cd src/Frontend && pnpm build`):** **`exit 0`**, all App Router routes (including `/[locale]/admin/reference-materials`) compiled cleanly.
+
+---
+
+## 5. Post-Implementation Local Bug Fixes, Code Review & Security Hardening
+
+### Local Runtime Fixes
+- **`8fb5597` — Register-upload field mismatch (`422`):** Aligned `registerReferenceMaterialUpload` in `src/Frontend/src/services/reference-materials.ts` to send `size_bytes` (matching `ReferenceMaterialRegisterUpload`) instead of `file_size`, and added a cross-boundary contract test in `tests/pedagogical-rubrics-i18n.test.cjs`.
+- **`d580138` — Stuck `processing` locally & stale retry:** Added automatic in-process `asyncio.Task` async extraction when not running on Cloud Run (`K_SERVICE` absent) so local uploads complete without the Pub/Sub OIDC emulator, allowed retrying stale `processing` rows, and added `test_local_dev_async_processing_and_stale_processing_retry`.
+- **`a415556` — Missing `specific_knowledge` i18n keys:** Added missing `specific_knowledge` labels to `preview.json` and `form.json` (`create`/`edit`/`preview`) across `en-US`, `pt-BR`, and `es-ES`, plus a 3-locale completeness guard.
+- **`d0d2e22` — Sidebar truncation for localized labels:** Widened `.sidebar-open` to `320px` in `src/Frontend/src/components/sidebar/sidebar.css` and added `shrink-0` / `overflow-x-hidden` (`Sidebar.tsx`) and `min-w-0 truncate shrink-0` + `title` tooltip (`Menu.tsx`) with a regression test.
+
+### Code Review & Security Hardening Pass (`537c745`)
+Executed dual fresh-context reviews (`code-reviewer` + `security-auditor`) across `main..HEAD` and fixed all Critical/High/Required findings:
+- **Backend Parsing, Limits & TOCTOU Hardening (`domain/reference_materials.py`, `reference_material_processor.py`):**
+  - Switched `_check_magic_predicate` to fail-closed default and removed dead `_MAGIC_VALIDATORS`; replaced regex OOXML DOCTYPE check with encoding-agnostic `xml.parsers.expat` entity/DOCTYPE rejection (blocking UTF-16/UTF-32 payloads); added early-stop character budget (`MAX_STORED_EXTRACTED_TEXT_LENGTH + 10_000`) to `inspect_and_extract_pdf_text`.
+  - Re-verified GCS blob size and magic bytes inside `process_material` prior to download (closing TOCTOU & retry bypass), best-effort deleted rejected blobs on `confirm_upload` failure, re-checked `status == REGISTERING` inside UoW #2, offloaded sync doc extraction / file reads via `asyncio.to_thread`, and enabled retrying sync-format files in `_extract_async_payload`.
+  - Moved `K_SERVICE` check above explicit local override in `_should_process_locally()`, bounded local background tasks via `asyncio.Semaphore(2)`, sanitized failure `error_message`, raised `STALE_PROCESSING_RETRY_SECONDS` to `270s` (above 240s STT timeout), and moved `/tmp` WAV & GCS `temp_audio.wav` cleanup into `_transcribe_audio_or_video`'s `finally` block with unique `run_id` suffixes, finite `ffprobe` duration validation, and `ffmpeg` `-t`/`-fs`/timeout/WAV-size caps.
+- **Backend API, Error Paths & AI OCR (`routers/reference_materials/{schemas,endpoints}.py`, `routers/processor/endpoints.py`, `adapters/google/generative_ai.py`):**
+  - Added `Extra.forbid` write base schema, stripped control/invisible chars (`\x00`), rejected dangerous markup on title/description, and raised `ReferenceMaterialPatch.extracted_text` `max_length` to `MAX_STORED_EXTRACTED_TEXT_LENGTH` (`500_000`).
+  - Bounded `page` (`1..10000`), typed `status` query param as `ReferenceMaterialStatus | None`, sanitized decoded filenames, added `Cache-Control: no-store` on `GET /view`, replaced raw `HTTPException` with `UnsupportedReferenceMaterialFormat`, rejected `REGISTERING` (`409`), forced `attachment` + `application/octet-stream` for non-`READY` materials, and rejected stray `reference_material_id` on non-`SPECIFIC_KNOWLEDGE` `generate_question` (`422`).
+  - Added `inlineData` untrusted-data framing + control-char stripping on Gemini OCR output, skipped blank PDF batches cleanly, and translated blocked/safety or non-retryable 4xx Vertex errors into `ReferenceMaterialExtractionError` (preventing infinite Pub/Sub 500 retry loops).
+- **Frontend Safety & UX Guards (`services/reference-materials.ts`, `ReferenceMaterials.tsx`, `QuestionsEditor.tsx`):**
+  - Enforced `isSafeSignedUrl` (`https:` or localhost `http:`) on upload/view signed URLs plus `timeout: 300_000`, split 0-byte empty file error handling, aligned `STALE_PROCESSING_MS = 270_000`, added a polling circuit breaker (`errorUpdateCount >= 5`), prevented Upload Dialog dismissal while uploading, added error + retry state to the Detail Sheet, hid View Original for `registering`, gated `['reference-materials-picker']` on `isSpecificKnowledge &&`, removed dead `inlineDescription` state, and invalidated `['reference-materials']` on upload errors.
+
+### Deferred Structural Follow-Ups (Tracked)
+1. **UI decomposition:** Split `ReferenceMaterials.tsx` (~1,180 lines) into Table / TextModal / UploadModal / DetailSheet + shared upload hook, and extract `SpecificKnowledgeMaterialPicker` out of `QuestionsEditor.tsx` (~910 lines).
+2. **Read-only summary query port:** Replace the short `UnitOfWork` summary lookup in `GET /api/v1/exams/{exam_id}` with a dedicated `SessionFactory` query port for strict CQRS-lite separation.
+3. **Row-level atomic confirmation:** Use an atomic `UPDATE ... WHERE status = 'registering'` lock in `confirm_upload` if multi-instance concurrency requires DB-level serialization.
+4. **Dead-code check:** Confirm whether `handleChangeQuestionTheme` in `src/Frontend/src/context/questions.tsx` can be removed now that the static theme dropdown is gone.
+
+### Post-Hardening Verification
+- **Backend Tests:** `53 passed` across domain unit, reference materials integration, Specific Knowledge grounding, Vertex REST/STT, and pedagogical rubric suites (`15 passed` in fast unit + integration re-run after formatting).
+- **Backend Lint & Strict Type-Check:** `ruff check` `All checks passed!` and strict `mypy` `0` errors across all modified reference-materials/processor/test files (only pre-existing legacy issues remain on untouched lines in `generative_ai.py`).
+- **Frontend Validation:** `pnpm test` (`15 passed`), `pnpm lint` (`0` errors), `pnpm exec tsc --noEmit` (`0` errors), `pnpm build` (`exit 0`).
