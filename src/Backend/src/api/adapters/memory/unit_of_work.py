@@ -12,6 +12,7 @@ from . import (
     dashboard_settings,
     exam,
     group,
+    intervention_plan,
     organization,
     reference_material,
     result,
@@ -39,6 +40,8 @@ class UnitOfWorkBuilder(ports.UnitOfWorkBuilder):
         result_repository: ports.ResultRepository | None = None,
         reference_material_repository: ports.ReferenceMaterialRepository | None = None,
         dashboard_settings_repository: ports.DashboardSettingsRepository | None = None,
+        intervention_plan_repository: ports.InterventionPlanRepository | None = None,
+        kb_chunk_repository: ports.KnowledgeBaseChunkRepository | None = None,
     ) -> None:
         self.call_count = 0
         self.user_repository = user_repository or user.UserRepository()
@@ -61,6 +64,14 @@ class UnitOfWorkBuilder(ports.UnitOfWorkBuilder):
             dashboard_settings_repository
             or dashboard_settings.DashboardSettingsRepository()
         )
+        self.intervention_plan_repository = (
+            intervention_plan_repository
+            or intervention_plan.InterventionPlanRepository()
+        )
+        self.kb_chunk_repository = (
+            kb_chunk_repository
+            or intervention_plan.KnowledgeBaseChunkRepository()
+        )
 
     async def _create(self) -> ports.UnitOfWork:
         self.call_count += 1
@@ -75,6 +86,8 @@ class UnitOfWorkBuilder(ports.UnitOfWorkBuilder):
             result_repository=self.result_repository,
             reference_material_repository=self.reference_material_repository,
             dashboard_settings_repository=self.dashboard_settings_repository,
+            intervention_plan_repository=self.intervention_plan_repository,
+            kb_chunk_repository=self.kb_chunk_repository,
         )
 
 
@@ -95,6 +108,8 @@ class UnitOfWork(ports.UnitOfWork):
         result_repository: ports.ResultRepository,
         reference_material_repository: ports.ReferenceMaterialRepository,
         dashboard_settings_repository: ports.DashboardSettingsRepository,
+        intervention_plan_repository: ports.InterventionPlanRepository,
+        kb_chunk_repository: ports.KnowledgeBaseChunkRepository,
     ) -> None:
         self.user_repository = user_repository
         self.session_repository = session_repository
@@ -106,6 +121,8 @@ class UnitOfWork(ports.UnitOfWork):
         self.result_repository = result_repository
         self.reference_material_repository = reference_material_repository
         self.dashboard_settings_repository = dashboard_settings_repository
+        self.intervention_plan_repository = intervention_plan_repository
+        self.kb_chunk_repository = kb_chunk_repository
         self.closed = False
         self.committed = False
 

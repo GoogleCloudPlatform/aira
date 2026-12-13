@@ -46,6 +46,7 @@ def create_app(container: injector.Injector) -> fastapi.FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Retry-After"],
     )
     app.add_middleware(
         LoggingMiddleware,

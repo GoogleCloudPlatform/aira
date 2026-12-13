@@ -27,6 +27,7 @@ from . import (
     pedagogical_rubric,
     reference_material,
     dashboard_settings,
+    intervention_plan,
 )
 
 
@@ -129,6 +130,14 @@ class UnitOfWork(ports.UnitOfWork):
                 session=session,
             )
         )
+        self.intervention_plan_repository = (
+            intervention_plan.InterventionPlanRepository(
+                session=session,
+            )
+        )
+        self.kb_chunk_repository = intervention_plan.KnowledgeBaseChunkRepository(
+            session=session,
+        )
 
 
     async def close(self) -> None:
@@ -154,6 +163,6 @@ class UnitOfWork(ports.UnitOfWork):
         await self._session.flush()
 
     async def rollback(self) -> None:
-        if not self._session.dirty or self.closed:
+        if self.closed or not self._session.in_transaction():
             return
         await self._session.rollback()

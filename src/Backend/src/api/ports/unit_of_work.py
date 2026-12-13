@@ -29,6 +29,7 @@ from . import (
     pedagogical_rubric,
     reference_material,
     dashboard_settings,
+    intervention_plan,
 )
 
 
@@ -78,6 +79,8 @@ class UnitOfWork(abc.ABC):
     platform_settings_repository: pedagogical_rubric.PlatformSettingsRepository
     reference_material_repository: reference_material.ReferenceMaterialRepository
     dashboard_settings_repository: dashboard_settings.DashboardSettingsRepository
+    intervention_plan_repository: intervention_plan.InterventionPlanRepository
+    kb_chunk_repository: intervention_plan.KnowledgeBaseChunkRepository
 
     closed: bool
     _session: sqlalchemy_aio.AsyncSession

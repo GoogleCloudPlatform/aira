@@ -22,6 +22,7 @@ from .shifts import WorkShift
 from .tutorials import Tutorial
 from .users import User, UserGroup, UserOrganization, UserType
 from .dashboard_settings import DashboardSetting
+from .intervention_plan import KnowledgeBaseChunk, StudentInterventionPlan
 from .knowledge_base import KnowledgeBaseFile
 from .pedagogical_rubric import PedagogicalRubric, PlatformSetting
 from .reference_material import (
@@ -56,7 +57,9 @@ __all__ = (
     "UserType",
     "Tutorial",
     "DashboardSetting",
+    "KnowledgeBaseChunk",
     "KnowledgeBaseFile",
+    "StudentInterventionPlan",
     "PedagogicalRubric",
     "PlatformSetting",
     "ReferenceMaterial",

@@ -37,6 +37,14 @@ class KnowledgeBaseRepository(abc.ABC):
         """
 
 
+class GetKnowledgeBaseFile(abc.ABC):
+    """Query interface to retrieve a single knowledge base file by UUID."""
+
+    @abc.abstractmethod
+    async def __call__(self, file_id: uuid.UUID) -> models.KnowledgeBaseFile | None:
+        """Fetch a knowledge base file record by UUID outside UnitOfWork."""
+
+
 class ListKnowledgeBaseFiles(abc.ABC):
     """
     Query interface to list and paginate knowledge base files.

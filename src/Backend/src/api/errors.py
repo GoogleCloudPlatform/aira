@@ -11,6 +11,7 @@ class BaseError(Exception):
     """
 
     output: dict[str, typing.Any]
+    headers: dict[str, str] | None = None
 
 
 class NotFound(BaseError):
@@ -477,4 +478,72 @@ class DashboardQueryError(BaseError):
             "status_code": 503,
             "message": "Unable to load analytical dashboard data right now.",
             "code": "dashboard_query_error",
+        }
+
+
+class InterventionPlanInProgress(BaseError):
+    """Error raised when a plan generation is already running for this student."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 409,
+            "message": (
+                "An intervention plan is already being generated for this student."
+            ),
+            "code": "intervention_plan_in_progress",
+        }
+
+
+class InterventionPlanCooldown(BaseError):
+    """Error raised when plan generation is requested within the cooldown window."""
+
+    def __init__(self, retry_after_seconds: int = 45) -> None:
+        safe_retry = max(1, int(retry_after_seconds))
+        self.output = {
+            "status_code": 429,
+            "message": (
+                "An intervention plan was recently generated. "
+                f"Try again in {safe_retry} seconds."
+            ),
+            "code": "intervention_plan_cooldown",
+            "retry_after_seconds": safe_retry,
+        }
+        self.headers = {"Retry-After": str(safe_retry)}
+
+
+class InterventionPlanNoData(BaseError):
+    """Error raised when a student has zero assessed exams in the selected scope."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 422,
+            "message": (
+                "No completed assessment data is available for this student "
+                "in the selected filters."
+            ),
+            "code": "intervention_plan_no_data",
+        }
+
+
+class InterventionPlanGenerationError(BaseError):
+    """Sanitized error raised when Gemini plan generation fails or is invalid."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 503,
+            "message": (
+                "Unable to generate the pedagogical intervention plan right now."
+            ),
+            "code": "intervention_plan_generation_error",
+        }
+
+
+class KnowledgeBaseFileUnavailable(BaseError):
+    """Error raised when a cited Knowledge Base document is missing or not completed."""
+
+    def __init__(self) -> None:
+        self.output = {
+            "status_code": 404,
+            "message": "The requested Knowledge Base file is unavailable.",
+            "code": "kb_file_unavailable",
         }

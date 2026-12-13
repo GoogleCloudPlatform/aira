@@ -206,7 +206,9 @@ async def error_handler(
     Error handler for custom errors.
     """
     return fastapi.responses.JSONResponse(
-        status_code=exc.output.get("status_code", 400), content=exc.output
+        status_code=exc.output.get("status_code", 400),
+        content=exc.output,
+        headers=getattr(exc, "headers", None),
     )
 
 

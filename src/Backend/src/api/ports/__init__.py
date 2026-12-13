@@ -62,7 +62,20 @@ from .shifts import GetShift, ListShifts, WorkShiftRepository
 from .speech import SpeechToText
 from .storage import Storage, StorageFactory
 from .tutorial import TutorialRepository
-from .knowledge_base import KnowledgeBaseRepository, ListKnowledgeBaseFiles
+from .intervention_plan import (
+    GetInterventionPlanById,
+    GetLatestInterventionPlan,
+    InterventionPlanRepository,
+    KbChunkSearchHit,
+    KnowledgeBaseChunkRepository,
+    ListInterventionPlans,
+    SearchKnowledgeBaseChunks,
+)
+from .knowledge_base import (
+    GetKnowledgeBaseFile,
+    KnowledgeBaseRepository,
+    ListKnowledgeBaseFiles,
+)
 from .pedagogical_rubric import (
     GetPedagogicalRubric,
     GetPlatformLanguage,
@@ -157,8 +170,16 @@ __all__ = (
     "GetShift",
     "WorkShiftRepository",
     "TutorialRepository",
+    "GetKnowledgeBaseFile",
+    "GetInterventionPlanById",
+    "GetLatestInterventionPlan",
+    "InterventionPlanRepository",
+    "KbChunkSearchHit",
+    "KnowledgeBaseChunkRepository",
     "KnowledgeBaseRepository",
+    "ListInterventionPlans",
     "ListKnowledgeBaseFiles",
+    "SearchKnowledgeBaseChunks",
     "GetPlatformLanguage",
     "GetPedagogicalRubric",
     "ListPedagogicalRubrics",

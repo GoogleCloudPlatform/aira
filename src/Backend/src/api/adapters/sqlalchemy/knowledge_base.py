@@ -40,6 +40,21 @@ class KnowledgeBaseRepository(ports.KnowledgeBaseRepository):
         await self._session.delete(file_model)
 
 
+class GetKnowledgeBaseFile(ports.GetKnowledgeBaseFile):
+    def __init__(self, session_factory: typings.SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    async def __call__(
+        self, file_id: uuid.UUID
+    ) -> models.KnowledgeBaseFile | None:
+        stmt = sa.select(models.KnowledgeBaseFile).where(
+            models.KnowledgeBaseFile.id == file_id
+        )
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
+            return result.scalars().one_or_none()
+
+
 class ListKnowledgeBaseFiles(ports.ListKnowledgeBaseFiles):
     def __init__(self, session_factory: typings.SessionFactory) -> None:
         self._session_factory = session_factory
