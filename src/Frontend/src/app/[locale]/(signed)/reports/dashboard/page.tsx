@@ -4,7 +4,7 @@ import Dashboard from "@/components/dashboard/Dashboard";
 import { Suspense } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { RBACWrapper } from "@/context/rbac";
-import { SCOPE_ADMIN, SCOPE_DASHBOARD_VIEWER, SCOPE_EXAM_LIST } from "@/constants/rbac";
+import { SCOPE_ADMIN, SCOPE_DASHBOARD_VIEWER, SCOPE_EXAM_LIST, SCOPE_USER } from "@/constants/rbac";
 
 export const metadata = reportsMetadata
 
@@ -16,7 +16,7 @@ export default async function DashboardPage() {
                     <div className="h-full w-full">
                         <ErrorBoundary fallback={<p>⚠️ Something went wrong loading the dashboard</p>}>
                             <Suspense fallback={<Loading style="vertical" text={true}/>}>
-                                <RBACWrapper requiredScopes={[SCOPE_ADMIN, SCOPE_DASHBOARD_VIEWER, SCOPE_EXAM_LIST]}>
+                                <RBACWrapper requiredScopes={[SCOPE_ADMIN, SCOPE_DASHBOARD_VIEWER, SCOPE_EXAM_LIST, SCOPE_USER]}>
                                     <Dashboard />
                                 </RBACWrapper>
                             </Suspense>

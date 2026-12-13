@@ -187,3 +187,81 @@ test("Admin KPI settings route and component follow inline SCOPE_ADMIN and Tailw
     assert.match(compSrc, /text-slate-900\s+dark:text-slate-100/);
     assert.doesNotMatch(compSrc, /slate-150|green-55|red-550|white-foreground/);
 });
+
+test("reports/dashboard page enables SCOPE_USER and Dashboard.tsx removes legacy DASHBOARD_LANG", () => {
+    const pageSrc = fs.readFileSync(
+        path.join(
+            frontendRoot,
+            "src",
+            "app",
+            "[locale]",
+            "(signed)",
+            "reports",
+            "dashboard",
+            "page.tsx"
+        ),
+        "utf8"
+    );
+    assert.match(pageSrc, /SCOPE_USER/, "reports/dashboard/page.tsx must include SCOPE_USER");
+
+    const dashSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "dashboard", "Dashboard.tsx"),
+        "utf8"
+    );
+    assert.match(dashSrc, /export default Dashboard/, "Dashboard.tsx must preserve default export");
+    assert.match(dashSrc, /StudentDashboard/, "Dashboard.tsx must route student view");
+    assert.match(dashSrc, /EducatorDashboard/, "Dashboard.tsx must route educator view");
+    assert.doesNotMatch(dashSrc, /DASHBOARD_LANG/, "Inline DASHBOARD_LANG must be removed");
+    assert.doesNotMatch(dashSrc, /getDashboardResults/, "Legacy getDashboardResults dump must be removed");
+});
+
+test("Modular Educator and Student dashboard components satisfy UX, Query v5, RBAC, and Tailwind 3 contracts", () => {
+    const dashDir = path.join(frontendRoot, "src", "components", "dashboard");
+    const requiredFiles = [
+        "Dashboard.tsx",
+        "DashboardFilterBar.tsx",
+        "SkillProfileBars.tsx",
+        "ReadingLevelLadder.tsx",
+        "OverviewTab.tsx",
+        "StudentsTab.tsx",
+        "ExamsCohortsTab.tsx",
+        "StudentDetailDrawer.tsx",
+        "EducatorDashboard.tsx",
+        "StudentDashboard.tsx",
+    ];
+    for (const file of requiredFiles) {
+        const full = path.join(dashDir, file);
+        assert.ok(fs.existsSync(full), `Missing component ${file}`);
+        const src = fs.readFileSync(full, "utf8");
+        assert.doesNotMatch(
+            src,
+            /slate-150|green-55|red-550|white-foreground|DASHBOARD_LANG/,
+            `${file} must not use invalid Tailwind shades or inline DASHBOARD_LANG`
+        );
+    }
+
+    const studentSrc = fs.readFileSync(path.join(dashDir, "StudentDashboard.tsx"), "utf8");
+    assert.match(studentSrc, /user\?\.user_id/, "StudentDashboard must use user?.user_id");
+    assert.doesNotMatch(studentSrc, /user\?\.id\b|user\?\.uid\b/, "StudentDashboard must never use session id/uid");
+    assert.match(studentSrc, /retry:\s*false/);
+    assert.match(studentSrc, /refetchOnWindowFocus:\s*false/);
+
+    const educatorSrc = fs.readFileSync(path.join(dashDir, "EducatorDashboard.tsx"), "utf8");
+    assert.match(educatorSrc, /keepPreviousData/);
+    assert.match(educatorSrc, /retry:\s*false/);
+    assert.match(educatorSrc, /refetchOnWindowFocus:\s*false/);
+    assert.match(educatorSrc, /exportDashboardCsv/);
+
+    const studentsTabSrc = fs.readFileSync(path.join(dashDir, "StudentsTab.tsx"), "utf8");
+    assert.doesNotMatch(
+        studentsTabSrc,
+        /PaginationPrevious|PaginationNext/,
+        "StudentsTab must not use hardcoded English PaginationPrevious/PaginationNext"
+    );
+
+    const drawerSrc = fs.readFileSync(path.join(dashDir, "StudentDetailDrawer.tsx"), "utf8");
+    assert.match(drawerSrc, /sm:max-w-2xl/);
+    assert.match(drawerSrc, /overflow-y-auto/);
+    assert.match(drawerSrc, /exam_status\s*===\s*['"]finished['"]/);
+    assert.match(drawerSrc, /can_drill_down_full_result/);
+});
