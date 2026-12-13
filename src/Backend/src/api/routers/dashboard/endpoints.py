@@ -83,6 +83,15 @@ def _serialize_intervention_plan(
     *,
     cooldown_remaining_seconds: int = 0,
 ) -> schemas.InterventionPlanDetail:
+    try:
+        payload = schemas.InterventionPlanPayload.parse_obj(plan.plan_payload or {})
+    except pydantic.ValidationError as exc:
+        logger.warning(
+            "Stored intervention plan %s failed schema validation (%d errors).",
+            plan.id,
+            len(exc.errors()),
+        )
+        raise errors.DashboardQueryError() from exc
     return schemas.InterventionPlanDetail(
         id=plan.id,
         student_id=plan.student_id,
@@ -91,9 +100,7 @@ def _serialize_intervention_plan(
         model_name=plan.model_name,
         filter_snapshot=dict(plan.filter_snapshot or {}),
         deficit_snapshot=dict(plan.deficit_snapshot or {}),
-        plan_payload=schemas.InterventionPlanPayload.parse_obj(
-            plan.plan_payload or {}
-        ),
+        plan_payload=payload,
         cited_kb_file_ids=list(plan.cited_kb_file_ids or []),
         created_at=plan.created_at,
         completed_at=plan.completed_at,

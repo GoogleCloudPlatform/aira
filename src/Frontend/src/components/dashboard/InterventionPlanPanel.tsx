@@ -1,7 +1,12 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+    useIsMutating,
+    useMutation,
+    useQuery,
+    useQueryClient,
+} from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { AxiosError } from 'axios';
 import { toast } from 'react-toastify';
@@ -195,16 +200,31 @@ const InterventionPlanPanel: React.FC<InterventionPlanPanelProps> = ({
         refetchOnWindowFocus: false,
     });
 
-    const activePlan: IInterventionPlanDetail | null =
-        selectedHistoryId && historyPlanQuery.data
-            ? historyPlanQuery.data
-            : (planQuery.data?.latest_plan ?? null);
+    const isHistorySelected = Boolean(selectedHistoryId);
+    const activePlan: IInterventionPlanDetail | null = isHistorySelected
+        ? (historyPlanQuery.data ?? null)
+        : (planQuery.data?.latest_plan ?? null);
 
     useEffect(() => {
-        onPlanReadyForPrint?.(activePlan);
-    }, [activePlan, onPlanReadyForPrint]);
+        onPlanReadyForPrint?.(
+            isHistorySelected && (historyPlanQuery.isFetching || historyPlanQuery.isError)
+                ? null
+                : activePlan
+        );
+    }, [
+        activePlan,
+        historyPlanQuery.isError,
+        historyPlanQuery.isFetching,
+        isHistorySelected,
+        onPlanReadyForPrint,
+    ]);
+
+    const activeMutations = useIsMutating({
+        mutationKey: ['dashboard', 'intervention-plan-generate', studentId],
+    });
 
     const generateMutation = useMutation({
+        mutationKey: ['dashboard', 'intervention-plan-generate', studentId],
         mutationFn: (vars: { studentId: string; filters: TInterventionFilters }) =>
             generateStudentInterventionPlan(vars.studentId, vars.filters),
         onMutate: () => {
@@ -422,7 +442,11 @@ const InterventionPlanPanel: React.FC<InterventionPlanPanelProps> = ({
                     <Button
                         type="button"
                         size="sm"
-                        disabled={generateMutation.isPending || hasDateError}
+                        disabled={
+                            generateMutation.isPending ||
+                            activeMutations > 0 ||
+                            hasDateError
+                        }
                         onClick={() =>
                             generateMutation.mutate({ studentId, filters })
                         }
@@ -430,10 +454,12 @@ const InterventionPlanPanel: React.FC<InterventionPlanPanelProps> = ({
                     >
                         <RefreshCw
                             className={`h-3.5 w-3.5 ${
-                                generateMutation.isPending ? 'animate-spin' : ''
+                                generateMutation.isPending || activeMutations > 0
+                                    ? 'animate-spin'
+                                    : ''
                             }`}
                         />
-                        {generateMutation.isPending
+                        {generateMutation.isPending || activeMutations > 0
                             ? t('intervention_plan.generating')
                             : activePlan
                                 ? t('intervention_plan.regenerate_button')
@@ -496,7 +522,31 @@ const InterventionPlanPanel: React.FC<InterventionPlanPanelProps> = ({
                 </div>
             )}
 
-            {!activePlan && !generateMutation.isPending && (
+            {isHistorySelected && historyPlanQuery.isFetching && (
+                <div className="flex h-32 items-center justify-center">
+                    <Loading style="vertical" text={true} />
+                </div>
+            )}
+
+            {isHistorySelected && historyPlanQuery.isError && (
+                <div className="flex flex-col items-start gap-3 rounded-lg border border-rose-200 bg-rose-50 p-4 dark:border-rose-900 dark:bg-rose-950/30">
+                    <p className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                        {t('intervention_plan.error_loading')}
+                    </p>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => historyPlanQuery.refetch()}
+                    >
+                        {t('retry')}
+                    </Button>
+                </div>
+            )}
+
+            {!activePlan &&
+                !(isHistorySelected && (historyPlanQuery.isFetching || historyPlanQuery.isError)) &&
+                !generateMutation.isPending &&
+                activeMutations === 0 && (
                 <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center dark:border-slate-700 dark:bg-slate-900/50">
                     <BookOpen className="h-8 w-8 text-indigo-500" />
                     <div>

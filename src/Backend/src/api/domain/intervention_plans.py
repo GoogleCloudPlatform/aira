@@ -512,6 +512,15 @@ def _compute_missed_words(
     return missed
 
 
+def _sanitize_student_excerpt(raw: str, *, max_length: int) -> str:
+    cleaned = prompt_safety.strip_control_and_invisible(raw).strip()
+    if not cleaned:
+        return ""
+    if prompt_safety.detect_prompt_injection(cleaned):
+        return "[redacted]"
+    return cleaned[:max_length]
+
+
 def build_deficit_profile(
     detail: dict[str, typing.Any],
     rubric: PedagogicalRubricData | None,
@@ -544,13 +553,17 @@ def build_deficit_profile(
     reasons = tuple(str(r) for r in (student.get("intervention_reasons") or []))
     skills = tuple(
         {
-            "skill": str(s.get("skill") or ""),
+            "skill": str(s.get("skill_key") or s.get("skill") or ""),
             "score_pct": (
                 round(float(s["score_pct"]), 1)
                 if s.get("score_pct") is not None
                 else None
             ),
-            "assessed_count": int(s.get("assessed_count") or 0),
+            "assessed_count": int(
+                s["question_count"]
+                if s.get("question_count") is not None
+                else (s.get("assessed_count") or 0)
+            ),
         }
         for s in (detail.get("skills") or [])
     )
@@ -559,8 +572,9 @@ def build_deficit_profile(
     comp_samples: list[dict[str, typing.Any]] = []
     for exam in recent_exams:
         for q in exam.get("questions") or []:
-            q_type = str(q.get("question_type") or "")
-            if dashboard_domain.is_fluency_question_type(q_type):
+            raw_q_type = q.get("question_type")
+            if dashboard_domain.is_fluency_question_type(raw_q_type):
+                q_type = str(raw_q_type or "fluency")
                 q_fluency = q.get("fluency_pct")
                 hits = q.get("hits")
                 total = q.get("total_words")
@@ -573,7 +587,7 @@ def build_deficit_profile(
                 if not spoken_words and q.get("response_text"):
                     spoken_words = str(q["response_text"]).split()
                 missed = _compute_missed_words(expected_words, spoken_words)
-                spoken_excerpt = prompt_safety.sanitize_untrusted_prompt_data(
+                spoken_excerpt = _sanitize_student_excerpt(
                     " ".join(spoken_words), max_length=MAX_ERROR_TEXT_CHARS
                 )
                 pct_val = float(q_fluency) if q_fluency is not None else 0.0
@@ -593,11 +607,12 @@ def build_deficit_profile(
                         )
                     )
             elif q.get("ai_is_correct") is False:
-                resp_excerpt = prompt_safety.sanitize_untrusted_prompt_data(
+                q_type = str(raw_q_type or "")
+                resp_excerpt = _sanitize_student_excerpt(
                     str(q.get("response_text") or ""),
                     max_length=MAX_ERROR_TEXT_CHARS,
                 )
-                feedback_excerpt = prompt_safety.sanitize_untrusted_prompt_data(
+                feedback_excerpt = _sanitize_student_excerpt(
                     str(q.get("ai_feedback") or ""),
                     max_length=MAX_ERROR_TEXT_CHARS,
                 )
@@ -966,15 +981,20 @@ def _verify_references(
     old_to_new_ref_id: dict[str, str] = {}
     cited_file_ids: list[str] = []
     seen_file_ids: set[str] = set()
+    seen_ref_keys: dict[tuple[str, str, str], str] = {}
 
-    for raw_ref in raw_refs:
+    for raw_ref in list(raw_refs)[:16]:
+        if len(verified_refs) >= MAX_KB_CHUNKS_IN_PROMPT:
+            break
         if not isinstance(raw_ref, dict):
             continue
         kb_file_id = str(raw_ref.get("kb_file_id") or "").strip()
         if kb_file_id not in candidates_by_file:
             continue
         file_chunks = candidates_by_file[kb_file_id]
-        raw_quote = str(raw_ref.get("verbatim_quote") or "").strip()
+        raw_quote = str(raw_ref.get("verbatim_quote") or "").strip()[
+            : MAX_QUOTE_CHARS * 2
+        ]
 
         matched_chunk = next(
             (ch for ch in file_chunks if _quote_matches_content(raw_quote, ch.content)),
@@ -993,8 +1013,19 @@ def _verify_references(
         if not verified_quote:
             continue
 
-        new_ref_id = f"REF-{len(verified_refs) + 1}"
         old_ref_id = str(raw_ref.get("ref_id") or "").strip()
+        dedup_key = (
+            matched_chunk.kb_file_id,
+            matched_chunk.excerpt_locator,
+            verified_quote,
+        )
+        if dedup_key in seen_ref_keys:
+            if old_ref_id:
+                old_to_new_ref_id[old_ref_id] = seen_ref_keys[dedup_key]
+            continue
+
+        new_ref_id = f"REF-{len(verified_refs) + 1}"
+        seen_ref_keys[dedup_key] = new_ref_id
         if old_ref_id:
             old_to_new_ref_id[old_ref_id] = new_ref_id
 
@@ -1030,10 +1061,10 @@ def _sanitize_activities(
         if not isinstance(act, dict):
             continue
         remapped_refs: list[str] = []
-        for raw_cid in act.get("citation_refs") or []:
+        for raw_cid in list(act.get("citation_refs") or [])[:8]:
             cid_str = str(raw_cid).strip()
-            mapped = old_to_new_ref_id.get(cid_str, cid_str)
-            if mapped in valid_ref_ids and mapped not in remapped_refs:
+            mapped = old_to_new_ref_id.get(cid_str)
+            if mapped and mapped in valid_ref_ids and mapped not in remapped_refs:
                 remapped_refs.append(mapped)
 
         grounding_source = (
@@ -1154,6 +1185,13 @@ def verify_and_finalize_plan(
             raw_reassess.get("exit_criteria"), max_length=600
         ),
     }
+
+    if not diag["synthesis"] or not any(
+        act["title"] and act["objective"] for act in activities
+    ):
+        raise ValueError(
+            "Intervention plan missing required content after sanitization."
+        )
 
     if not verified_refs:
         grounding_status: GroundingStatus = "ungrounded_fallback"

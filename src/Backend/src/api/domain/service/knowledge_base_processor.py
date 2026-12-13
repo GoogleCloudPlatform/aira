@@ -12,6 +12,11 @@ from api.domain import intervention_plans as intervention_domain
 logger = logging.getLogger(__name__)
 
 
+_PDF_MAX_PAGES = 1_000
+_PDF_MAX_CHARS = 500_000
+_MAX_CONSECUTIVE_EMBED_FAILURES = 3
+
+
 def _extract_pdf_pages_sync(local_path: str) -> tuple[str, list[tuple[int, str]]]:
     """Extract 1-based page text from PDF via pypdf (runs inside threadpool)."""
     reader = pypdf.PdfReader(local_path)
@@ -23,8 +28,17 @@ def _extract_pdf_pages_sync(local_path: str) -> tuple[str, list[tuple[int, str]]
             return "", []
     pages: list[tuple[int, str]] = []
     text_pages: list[str] = []
-    for page_num, page in enumerate(reader.pages, start=1):
-        raw = (page.extract_text() or "").replace("\x00", "")
+    total_chars = 0
+    for page_num, page in enumerate(reader.pages[:_PDF_MAX_PAGES], start=1):
+        try:
+            raw = (page.extract_text() or "").replace("\x00", "")
+        except Exception:
+            continue
+        remaining = _PDF_MAX_CHARS - total_chars
+        if remaining <= 0:
+            break
+        raw = raw[:remaining]
+        total_chars += len(raw)
         text_pages.append(raw)
         if raw.strip():
             pages.append((page_num, raw))
@@ -224,10 +238,14 @@ class KBProcessorService:
                 )
             )
             chunk_models: list[models.KnowledgeBaseChunk] = []
+            consecutive_embed_failures = 0
             for draft in chunk_drafts:
                 emb_vec: list[float] | None = None
                 emb_model: str | None = None
-                if draft.chunk_index < intervention_domain.MAX_EMBEDDED_CHUNKS_PER_KB_FILE:
+                if (
+                    draft.chunk_index < intervention_domain.MAX_EMBEDDED_CHUNKS_PER_KB_FILE
+                    and consecutive_embed_failures < _MAX_CONSECUTIVE_EMBED_FAILURES
+                ):
                     try:
                         emb_vec, emb_model = await asyncio.to_thread(
                             self.gen_ai.embed_text,
@@ -236,7 +254,9 @@ class KBProcessorService:
                             timeout_seconds=15.0,
                             max_retries=1,
                         )
+                        consecutive_embed_failures = 0
                     except Exception as emb_err:
+                        consecutive_embed_failures += 1
                         logger.warning(
                             "KB chunk embedding failed for %s#%d (%s); storing lexical chunk.",
                             file_id,

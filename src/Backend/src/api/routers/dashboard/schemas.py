@@ -252,7 +252,7 @@ class InterventionPlanGenerateRequest(pydantic.BaseModel):
     exam_id: uuid.UUID | None = None
     start_date: datetime.date | None = None
     end_date: datetime.date | None = None
-    language: str | None = None
+    language: pydantic.constr(max_length=16) | None = None  # type: ignore[valid-type]
 
     class Config:
         extra = pydantic.Extra.forbid

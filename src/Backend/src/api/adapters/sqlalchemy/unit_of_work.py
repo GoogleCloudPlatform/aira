@@ -163,6 +163,9 @@ class UnitOfWork(ports.UnitOfWork):
         await self._session.flush()
 
     async def rollback(self) -> None:
-        if self.closed or not self._session.in_transaction():
+        if self.closed or (
+            self._session.is_active
+            and not (self._session.dirty or self._session.new or self._session.deleted)
+        ):
             return
         await self._session.rollback()

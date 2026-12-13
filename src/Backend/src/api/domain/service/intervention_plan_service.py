@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 import logging
 import math
@@ -64,7 +65,7 @@ class _ActivityModel(pydantic.BaseModel):
 class _PedagogicalApproachModel(pydantic.BaseModel):
     methodology_name: str
     rationale: str
-    activities: list[_ActivityModel]
+    activities: list[_ActivityModel] = pydantic.Field(..., min_items=1)
 
 
 class _CheckpointModel(pydantic.BaseModel):
@@ -310,6 +311,20 @@ class InterventionPlanService:
             )
             try:
                 await uow.intervention_plan_repository.create(sentinel)
+                # Re-check cooldown after acquiring the unique active-lock slot
+                # to eliminate READ COMMITTED TOCTOU race with concurrent completions.
+                post_completed_at = (
+                    await uow.intervention_plan_repository.get_latest_completed_at(
+                        student_id=student_id,
+                        scope_key=scope_key,
+                    )
+                )
+                post_remaining = self._compute_cooldown_remaining(post_completed_at)
+                if post_remaining > 0:
+                    await uow.rollback()
+                    raise errors.InterventionPlanCooldown(
+                        retry_after_seconds=post_remaining
+                    )
                 await uow.commit()
                 return sentinel.id
             except sa_exc.IntegrityError as exc:
@@ -500,7 +515,6 @@ class InterventionPlanService:
                 )
 
         scored: list[domain.RetrievedKbChunk] = []
-        used_semantic = False
         for hit in pg_hits:
             lex_score = domain.score_lexical_overlap(keywords, hit.content)
             # Combine calibrated token overlap with ts_rank_cd floor
@@ -512,12 +526,18 @@ class InterventionPlanService:
                 chunk_embedding_model=hit.embedding_model,
                 active_embedding_model=active_embedding_model,
             )
-            if (
+            is_semantic = bool(
                 query_embedding
                 and hit.embedding
                 and hit.embedding_model == active_embedding_model
-            ):
-                used_semantic = True
+            )
+            min_threshold = (
+                domain.MIN_HYBRID_RELEVANCE
+                if is_semantic
+                else domain.MIN_LEXICAL_RELEVANCE
+            )
+            if fused < min_threshold:
+                continue
             scored.append(
                 domain.RetrievedKbChunk(
                     kb_file_id=str(hit.kb_file_id),
@@ -553,9 +573,7 @@ class InterventionPlanService:
         if de_chunks:
             scored.extend(de_chunks)
 
-        return domain.select_diverse_kb_chunks(
-            scored, has_semantic=used_semantic and not legacy_files and not de_chunks
-        )
+        return domain.select_diverse_kb_chunks(scored, has_semantic=False)
 
     async def generate_plan(
         self,
@@ -568,6 +586,16 @@ class InterventionPlanService:
     ) -> tuple[models.StudentInterventionPlan, int]:
         scope_key = domain.compute_scope_key(scope)
         language = requested_language or await self._get_platform_language()
+
+        # Fast-fail read-only cooldown pre-check before hitting BigQuery (LLM10)
+        latest_existing = await self._get_latest_plan(
+            student_id=student_id, scope_key=scope_key
+        )
+        pre_remaining = self._compute_cooldown_remaining(
+            latest_existing.completed_at if latest_existing else None
+        )
+        if pre_remaining > 0:
+            raise errors.InterventionPlanCooldown(retry_after_seconds=pre_remaining)
 
         # Pre-flight BigQuery check strictly OUTSIDE UnitOfWork (no failed rows on 422)
         kpi_config = await self._get_dashboard_settings()
@@ -615,29 +643,32 @@ class InterventionPlanService:
             )
             try:
                 validated = _RawInterventionPlanModel.parse_obj(raw_plan)
-            except pydantic.ValidationError as exc:
+                verified_plan, grounding_status, cited_ids = (
+                    domain.verify_and_finalize_plan(validated.dict(), kb_candidates)
+                )
+            except (pydantic.ValidationError, ValueError) as exc:
                 logger.warning(
-                    "Gemini intervention plan failed schema validation (%d errors).",
-                    len(exc.errors()),
+                    "Gemini intervention plan failed validation/sanitization (%s).",
+                    type(exc).__name__,
                 )
                 raise errors.InterventionPlanGenerationError() from exc
 
-            verified_plan, grounding_status, cited_ids = (
-                domain.verify_and_finalize_plan(validated.dict(), kb_candidates)
+            completed = await self._complete_generation(
+                sentinel_id=sentinel_id,
+                kb_grounding_status=grounding_status,
+                model_name=model_name,
+                filter_snapshot=domain.filters_to_snapshot(filters),
+                deficit_snapshot=profile.to_snapshot(),
+                plan_payload=verified_plan,
+                cited_kb_file_ids=cited_ids,
             )
         except BaseException as exc:
-            await self._mark_generation_failed_safely(sentinel_id, exc)
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(
+                    self._mark_generation_failed_safely(sentinel_id, exc)
+                )
             raise
 
-        completed = await self._complete_generation(
-            sentinel_id=sentinel_id,
-            kb_grounding_status=grounding_status,
-            model_name=model_name,
-            filter_snapshot=domain.filters_to_snapshot(filters),
-            deficit_snapshot=profile.to_snapshot(),
-            plan_payload=verified_plan,
-            cited_kb_file_ids=cited_ids,
-        )
         return completed, self._compute_cooldown_remaining(completed.completed_at)
 
     async def get_educator_kb_view_url(
@@ -653,10 +684,16 @@ class InterventionPlanService:
             or f"{project_id}-aira-kb-files"
         )
         allowed_buckets = {configured_bucket, "aira-kb-files"}
-        if (
-            kb_file.bucket_name not in allowed_buckets
-            or not kb_file.file_path.startswith("kb-files/")
-        ):
+        path_segments = kb_file.file_path.split("/")
+        has_safe_path = (
+            kb_file.file_path.startswith("kb-files/")
+            and "\\" not in kb_file.file_path
+            and all(
+                seg and seg not in {".", ".."} and all(ord(c) >= 32 for c in seg)
+                for seg in path_segments
+            )
+        )
+        if kb_file.bucket_name not in allowed_buckets or not has_safe_path:
             raise errors.KnowledgeBaseFileUnavailable()
 
         normalized_mime = (
