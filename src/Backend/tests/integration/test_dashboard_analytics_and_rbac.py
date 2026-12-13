@@ -627,3 +627,297 @@ async def test_admin_can_drill_down_into_student_exam_results(
     )
     assert detail_resp.status_code == 200, detail_resp.text
     assert detail_resp.json()["id"] == str(exam.id)
+
+
+@pytest.mark.asyncio
+async def test_dashboard_v2_rbac_isolation_filters_and_csv_export(  # noqa: PLR0915
+    unauthenticated_client: AsyncClient,
+    session_factory: SessionFactory,
+    mock_analytical: MockAnalyticalResult,
+) -> None:
+    """Verify Admin, Teacher, and Student isolation, repeated filters & CSV export."""
+    org_a, group_a = await _create_org_and_group(
+        session_factory, models.Grades.FIFTH_FUND, label="v2-a"
+    )
+    org_b, group_b = await _create_org_and_group(
+        session_factory, models.Grades.SIXTH_FUND, label="v2-b"
+    )
+
+    admin, admin_pw = await _create_user_with_scopes(
+        session_factory, ["admin"], name="V2 Admin"
+    )
+    teacher_a, teacher_a_pw = await _create_user_with_scopes(
+        session_factory,
+        ["exam.list", "dashboard.viewer"],
+        groups=[group_a],
+        organizations=[org_a],
+        name="V2 Teacher A",
+    )
+    teacher_empty, teacher_empty_pw = await _create_user_with_scopes(
+        session_factory,
+        ["exam.list", "dashboard.viewer"],
+        name="V2 Teacher Empty",
+    )
+    student_a, student_a_pw = await _create_user_with_scopes(
+        session_factory,
+        ["user"],
+        groups=[group_a],
+        organizations=[org_a],
+        name="=CMD|' /C calc'!A0",
+    )
+    student_b, _ = await _create_user_with_scopes(
+        session_factory,
+        ["user"],
+        groups=[group_b],
+        organizations=[org_b],
+        name="Student Beta",
+    )
+    student_zero, student_zero_pw = await _create_user_with_scopes(
+        session_factory,
+        ["user"],
+        groups=[group_a],
+        organizations=[org_a],
+        name="Student Zero Rows",
+    )
+
+    now = datetime.datetime.now(tz=datetime.UTC)
+    exam_a_id = str(uuid.uuid4())
+    exam_b_id = str(uuid.uuid4())
+    mock_analytical.rows.clear()
+    mock_analytical.rows.extend(
+        [
+            {
+                "school_uuid": str(org_a.id),
+                "school_name": org_a.name,
+                "class_uuid": str(group_a.id),
+                "class_name": group_a.name,
+                "class_grade": models.Grades.FIFTH_FUND.value,
+                "student_uuid": str(student_a.id),
+                "student_name": student_a.name,
+                "exam_uuid": exam_a_id,
+                "exam_name": "V2 Fluency + Comp",
+                "exam_grade": models.Grades.FIFTH_FUND.value,
+                "exam_start_date": now - datetime.timedelta(days=1),
+                "exam_end_date": now + datetime.timedelta(days=1),
+                "question_uuid": str(uuid.uuid4()),
+                "question_words": ["sol", "mar", "lua", "céu"],
+                "question_amount_words": 4,
+                "response_words": ["sol", "mar"],
+                "response_amount_hits": 2,
+                "response_timestamp": now - datetime.timedelta(minutes=2),
+                "user_rating": "Pré-leitor 2",
+                "result_uuid": str(uuid.uuid4()),
+                "question_type": "words",
+                "question_name": "Fluency Q1",
+                "ai_is_correct": None,
+                "ai_feedback": None,
+                "user_accuracy": 0.5,
+                "total_accuracy": 0.5,
+                "exam_user_status": "finished",
+                "synced_at": now,
+            },
+            {
+                "school_uuid": str(org_a.id),
+                "school_name": org_a.name,
+                "class_uuid": str(group_a.id),
+                "class_name": group_a.name,
+                "class_grade": models.Grades.FIFTH_FUND.value,
+                "student_uuid": str(student_a.id),
+                "student_name": student_a.name,
+                "exam_uuid": exam_a_id,
+                "exam_name": "V2 Fluency + Comp",
+                "exam_grade": models.Grades.FIFTH_FUND.value,
+                "exam_start_date": now - datetime.timedelta(days=1),
+                "exam_end_date": now + datetime.timedelta(days=1),
+                "question_uuid": str(uuid.uuid4()),
+                "question_words": ["Resposta"],
+                "question_amount_words": 1,
+                "response_words": ["Resposta"],
+                "response_amount_hits": 1,
+                "response_timestamp": now - datetime.timedelta(minutes=1),
+                "user_rating": "Pré-leitor 2",
+                "result_uuid": str(uuid.uuid4()),
+                "question_type": "understanding_check",
+                "question_name": "Understanding Q2",
+                "ai_is_correct": True,
+                "ai_feedback": "Boa resposta!",
+                "user_accuracy": 1.0,
+                "total_accuracy": 1.0,
+                "exam_user_status": "finished",
+                "synced_at": now,
+            },
+            {
+                "school_uuid": str(org_b.id),
+                "school_name": org_b.name,
+                "class_uuid": str(group_b.id),
+                "class_name": group_b.name,
+                "class_grade": models.Grades.SIXTH_FUND.value,
+                "student_uuid": str(student_b.id),
+                "student_name": student_b.name,
+                "exam_uuid": exam_b_id,
+                "exam_name": "V2 School B Exam",
+                "exam_grade": models.Grades.SIXTH_FUND.value,
+                "exam_start_date": now - datetime.timedelta(days=1),
+                "exam_end_date": now + datetime.timedelta(days=1),
+                "question_uuid": str(uuid.uuid4()),
+                "question_words": ["casa", "bola"],
+                "question_amount_words": 2,
+                "response_words": ["casa", "bola"],
+                "response_amount_hits": 2,
+                "response_timestamp": now,
+                "user_rating": "Fluente",
+                "result_uuid": str(uuid.uuid4()),
+                "question_type": "words",
+                "question_name": "School B Q1",
+                "ai_is_correct": None,
+                "ai_feedback": None,
+                "user_accuracy": 1.0,
+                "total_accuracy": 1.0,
+                "exam_user_status": "finished",
+                "synced_at": now,
+            },
+        ]
+    )
+
+    admin_tok = await _login(unauthenticated_client, admin.email_address, admin_pw)
+    t_a_tok = await _login(
+        unauthenticated_client, teacher_a.email_address, teacher_a_pw
+    )
+    t_empty_tok = await _login(
+        unauthenticated_client, teacher_empty.email_address, teacher_empty_pw
+    )
+    s_a_tok = await _login(
+        unauthenticated_client, student_a.email_address, student_a_pw
+    )
+    s_zero_tok = await _login(
+        unauthenticated_client, student_zero.email_address, student_zero_pw
+    )
+
+    # Admin sees both schools and can filter with repeated school_ids query param
+    adm_ov = await unauthenticated_client.get(
+        "/api/v1/dashboard/overview",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert adm_ov.status_code == 200, adm_ov.text
+    assert adm_ov.json()["role_view"] == "admin"
+    assert adm_ov.json()["kpis"]["students_assessed"] == 2
+
+    adm_filtered = await unauthenticated_client.get(
+        f"/api/v1/dashboard/overview?school_ids={org_a.id}",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert adm_filtered.status_code == 200, adm_filtered.text
+    assert adm_filtered.json()["kpis"]["students_assessed"] == 1
+
+    # Invalid date range returns 422 invalid_dashboard_filter
+    bad_dates = await unauthenticated_client.get(
+        "/api/v1/dashboard/overview?start_date=2026-12-20&end_date=2026-12-01",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert bad_dates.status_code == 422
+    assert bad_dates.json()["code"] == "invalid_dashboard_filter"
+
+    # Teacher A sees only Student A; requesting Org B fails closed to 0
+    ta_ov = await unauthenticated_client.get(
+        "/api/v1/dashboard/overview",
+        headers={"Authorization": f"Bearer {t_a_tok}"},
+    )
+    assert ta_ov.status_code == 200, ta_ov.text
+    assert ta_ov.json()["role_view"] == "teacher"
+    assert ta_ov.json()["kpis"]["students_assessed"] == 1
+    assert ta_ov.json()["kpis"]["avg_fluency_pct"] == 50.0
+    assert ta_ov.json()["kpis"]["avg_comprehension_pct"] == 100.0
+
+    ta_cross = await unauthenticated_client.get(
+        f"/api/v1/dashboard/students?school_ids={org_b.id}",
+        headers={"Authorization": f"Bearer {t_a_tok}"},
+    )
+    assert ta_cross.status_code == 200
+    assert ta_cross.json()["total"] == 0
+
+    # Teacher A cannot drill into Student B OR unknown UUID (403, no existence oracle)
+    ta_detail_b = await unauthenticated_client.get(
+        f"/api/v1/dashboard/students/{student_b.id}",
+        headers={"Authorization": f"Bearer {t_a_tok}"},
+    )
+    assert ta_detail_b.status_code == 403
+
+    ta_detail_unknown = await unauthenticated_client.get(
+        f"/api/v1/dashboard/students/{uuid.uuid4()}",
+        headers={"Authorization": f"Bearer {t_a_tok}"},
+    )
+    assert ta_detail_unknown.status_code == 403
+
+    # Teacher A CAN drill into Student A
+    ta_detail_a = await unauthenticated_client.get(
+        f"/api/v1/dashboard/students/{student_a.id}",
+        headers={"Authorization": f"Bearer {t_a_tok}"},
+    )
+    assert ta_detail_a.status_code == 200, ta_detail_a.text
+    assert ta_detail_a.json()["student"]["student_uuid"] == str(student_a.id)
+    assert len(ta_detail_a.json()["exams"]) == 1
+
+    # Teacher with 0 assignments fails closed
+    te_ov = await unauthenticated_client.get(
+        "/api/v1/dashboard/overview",
+        headers={"Authorization": f"Bearer {t_empty_tok}"},
+    )
+    assert te_ov.status_code == 200
+    assert te_ov.json()["kpis"]["students_assessed"] == 0
+
+    # Student A sees own data only, zero peers/interventions, blocked from educator tabs
+    sa_ov = await unauthenticated_client.get(
+        "/api/v1/dashboard/overview",
+        headers={"Authorization": f"Bearer {s_a_tok}"},
+    )
+    assert sa_ov.status_code == 200, sa_ov.text
+    sa_body = sa_ov.json()
+    assert sa_body["role_view"] == "student"
+    assert sa_body["kpis"]["students_assessed"] == 1
+    assert sa_body["intervention_students"] == []
+    assert sa_body["filter_options"]["schools"] == []
+    assert sa_body["filter_options"]["classes"] == []
+
+    for forbidden_path in (
+        "/api/v1/dashboard/students",
+        "/api/v1/dashboard/exams-cohorts",
+        "/api/v1/dashboard/export",
+        f"/api/v1/dashboard/students/{student_b.id}",
+    ):
+        resp = await unauthenticated_client.get(
+            forbidden_path,
+            headers={"Authorization": f"Bearer {s_a_tok}"},
+        )
+        assert resp.status_code in {401, 403}, f"{forbidden_path} -> {resp.status_code}"
+
+    # Student with 0 BigQuery rows receives 200 with empty exams (never 404)
+    sz_detail = await unauthenticated_client.get(
+        f"/api/v1/dashboard/students/{student_zero.id}",
+        headers={"Authorization": f"Bearer {s_zero_tok}"},
+    )
+    assert sz_detail.status_code == 200, sz_detail.text
+    assert sz_detail.json()["exams"] == []
+
+    # Exams & cohorts endpoint
+    ec_resp = await unauthenticated_client.get(
+        "/api/v1/dashboard/exams-cohorts",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert ec_resp.status_code == 200, ec_resp.text
+    assert len(ec_resp.json()["exams"]) == 2
+    assert len(ec_resp.json()["classes"]) == 2
+    assert len(ec_resp.json()["schools"]) == 2
+
+    # CSV export includes UTF-8 BOM, security headers, and formula neutralization
+    csv_resp = await unauthenticated_client.get(
+        "/api/v1/dashboard/export",
+        headers={"Authorization": f"Bearer {t_a_tok}"},
+    )
+    assert csv_resp.status_code == 200, csv_resp.text
+    assert "attachment;" in csv_resp.headers.get("content-disposition", "")
+    assert csv_resp.headers.get("cache-control") == "no-store"
+    assert csv_resp.headers.get("x-content-type-options") == "nosniff"
+    assert csv_resp.content.startswith(b"\xef\xbb\xbf")
+    csv_text = csv_resp.content.decode("utf-8-sig")
+    assert "'=CMD|' /C calc'!A0" in csv_text
+    assert student_b.name not in csv_text

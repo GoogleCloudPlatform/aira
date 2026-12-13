@@ -3,6 +3,7 @@ Folder for all routers.
 """
 
 from .auth.endpoints import router as auth_router
+from .dashboard.endpoints import router as dashboard_router
 from .endpoints import router as base_router
 from .exams.endpoints import router as exams_router
 from .groups.endpoints import router as groups_router
@@ -22,6 +23,7 @@ from .reference_materials.endpoints import router as reference_materials_router
 __all__ = (
     "auth_router",
     "base_router",
+    "dashboard_router",
     "exams_router",
     "groups_router",
     "locations_router",

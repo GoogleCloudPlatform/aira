@@ -31,6 +31,7 @@ from .adapters.sqlalchemy import (
 )
 from .helpers import auth, schemas, session_manager
 from .typings import SessionFactory, Settings
+from .domain.service.analytics_sync import AnalyticsSyncService
 from .domain.service.knowledge_base_processor import KBProcessorService
 from .domain.service.reference_material_processor import (
     ReferenceMaterialProcessorService,
@@ -244,6 +245,20 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
     ) -> ports.GetDashboardSettings:
         return dashboard_settings.GetDashboardSettings(
             session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_analytics_sync_service(
+        self,
+        session_factory: SessionFactory,
+        uow_builder: ports.UnitOfWorkBuilder,
+        analytical: ports.AnalyticalResult,
+    ) -> AnalyticsSyncService:
+        return AnalyticsSyncService(
+            session_factory=session_factory,
+            uow_builder=uow_builder,
+            analytical=analytical,
         )
 
     @injector.provider

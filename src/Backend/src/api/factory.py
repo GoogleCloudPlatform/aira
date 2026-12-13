@@ -74,6 +74,7 @@ def create_app(container: injector.Injector) -> fastapi.FastAPI:
         routers.reference_materials_router,
         prefix="/api/v1/admin/reference-materials",
     )
+    app.include_router(routers.dashboard_router, prefix="/api/v1/dashboard")
 
 
     app.add_exception_handler(
