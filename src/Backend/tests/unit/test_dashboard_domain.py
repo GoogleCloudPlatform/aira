@@ -228,7 +228,8 @@ def test_build_base_cte_sql_is_parameterized_and_deduplicated() -> None:
     )
     assert "QUALIFY ROW_NUMBER() OVER" in sql
     assert "result_uuid DESC NULLS LAST" in sql
-    assert "WHEN user_rating = 'Leitor' THEN 'Leitor Iniciante'" in sql
+    assert "WHEN TRIM(user_rating) = 'Leitor' THEN 'Leitor Iniciante'" in sql
+    assert "ELSE 'Sem Classificação'" in sql
     assert "DROP TABLE" not in sql
     param_names = {p.name for p in params}
     assert "allowed_orgs_param" in param_names
@@ -319,3 +320,109 @@ async def test_bigquery_adapter_emits_valid_googlesql_without_distinct_struct() 
     empty_overview = await adapter.get_dashboard_overview(empty_scope, filters, cfg)
     assert empty_overview["kpis"]["students_assessed"] == 0
     assert captured_sql == []
+
+
+@pytest.mark.asyncio
+async def test_dashboard_hardening_limits_filter_options_rounding_and_school_cte() -> (
+    None
+):
+    """Guard review fixes: date bounds, filter_options, rounding parity, school CTE."""
+    # 1. Extreme dates rejected (prevents datetime overflow -> 503)
+    with pytest.raises(errors.InvalidDashboardFilter):
+        dashboard_domain.validate_filters(end_date=datetime.date(9999, 12, 31))
+    with pytest.raises(errors.InvalidDashboardFilter):
+        dashboard_domain.validate_filters(start_date=datetime.date(1999, 12, 31))
+
+    # 2. Selecting School A preserves School B in filter_options
+    org_a, org_b = uuid.uuid4(), uuid.uuid4()
+    cls_a, cls_b = uuid.uuid4(), uuid.uuid4()
+    now = datetime.datetime.now(tz=datetime.UTC)
+
+    def _mk(
+        org: uuid.UUID,
+        org_name: str,
+        cls: uuid.UUID,
+        cls_name: str,
+        name: str,
+        words: int,
+        hits: int,
+        rating: str,
+    ) -> dict[str, object]:
+        return {
+            "school_uuid": str(org),
+            "school_name": org_name,
+            "class_uuid": str(cls),
+            "class_name": cls_name,
+            "class_grade": models.Grades.FIFTH_FUND.value,
+            "student_uuid": str(uuid.uuid4()),
+            "student_name": name,
+            "exam_uuid": str(uuid.uuid4()),
+            "exam_name": "Exam 1",
+            "exam_grade": models.Grades.FIFTH_FUND.value,
+            "question_uuid": str(uuid.uuid4()),
+            "question_type": "words",
+            "question_amount_words": words,
+            "response_amount_hits": hits,
+            "response_timestamp": now,
+            "user_rating": rating,
+            "exam_user_status": "finished",
+            "result_uuid": str(uuid.uuid4()),
+            "synced_at": now,
+        }
+
+    rows = [
+        _mk(
+            org_a, "Escola A", cls_a, "Turma A", "Ana", 10000, 4996, "Leitor Iniciante"
+        ),
+        _mk(org_b, "Escola B", cls_b, "Turma B", "Bruno", 10, 9, "Leitor Fluente"),
+    ]
+    admin_user = _fake_user(scopes=["admin"])
+    filters = dashboard_domain.validate_filters(school_ids=[org_a])
+    scope = dashboard_domain.resolve_access_scope(admin_user, filters)
+    overview = dashboard_domain.compute_overview_from_rows(
+        rows, scope, filters, dashboard_domain.default_kpi_config()
+    )
+    assert overview["kpis"]["students_assessed"] == 1
+    assert {s["name"] for s in overview["filter_options"]["schools"]} == {
+        "Escola A",
+        "Escola B",
+    }
+    # 3. 49.96% rounds to 50.0% (at default 50% threshold) -> not flagged
+    assert overview["intervention_students"] == []
+
+    # 4. BigQuery schools_sql groups per_student_group strictly by
+    # (school_uuid, student_uuid) and enforces maximum_bytes_billed.
+    from unittest import mock
+
+    from api.adapters.google.bigquery import BigQuery
+
+    captured: list[str] = []
+    captured_configs: list[object] = []
+
+    class _FakeJob:
+        def result(self, timeout: float | None = None) -> list[dict[str, object]]:
+            _ = timeout
+            return []
+
+    class _FakeClient:
+        def query(self, sql: str, job_config: object = None) -> _FakeJob:
+            captured.append(sql)
+            captured_configs.append(job_config)
+            return _FakeJob()
+
+    with mock.patch(
+        "api.adapters.google.bigquery.bigquery.Client", return_value=_FakeClient()
+    ):
+        adapter = BigQuery(
+            project_id="test-proj",
+            dataset="test_ds",
+            table_name="test_tbl",
+            creds_path="",
+        )
+    adapter._schema_ensured = True
+    await adapter.get_dashboard_exams_cohorts(scope, filters)
+    schools_sql = captured[2]
+    assert "GROUP BY school_uuid, student_uuid" in schools_sql
+    assert "LEFT JOIN school_classes USING (school_uuid)" in schools_sql
+    assert "LIMIT 500" in schools_sql
+    assert getattr(captured_configs[0], "maximum_bytes_billed", None) == 1_073_741_824

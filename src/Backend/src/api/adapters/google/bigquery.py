@@ -24,6 +24,9 @@ _SAFE_PROJECT_RE = re.compile(r"^[a-zA-Z0-9._:-]{1,128}$")
 _SAFE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,1023}$")
 _BQ_QUERY_TIMEOUT_SECONDS = 30.0
 _BQ_INSERT_TIMEOUT_SECONDS = 15.0
+_BQ_MAX_BYTES_BILLED = 1_073_741_824  # 1 GiB safety cap per analytical query
+_COHORT_QUERY_LIMIT = 500
+_DETAIL_ROWS_LIMIT = 2000
 
 # Source: https://cloud.google.com/bigquery/docs/managing-table-schemas#add_columns
 # BigQuery GoogleSQL DDL uses BOOL and FLOAT64 (unlike REST schema.json BOOLEAN/FLOAT).
@@ -110,7 +113,11 @@ class BigQuery(ports.AnalyticalResult):
         params: typing.Sequence[dashboard_domain.BQParam] | None = None,
     ) -> list[dict[str, typing.Any]]:
         await self.ensure_schema()
-        job_config = bigquery.QueryJobConfig(query_parameters=list(params or []))
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=list(params or []),
+            maximum_bytes_billed=_BQ_MAX_BYTES_BILLED,
+        )
+        query_job: typing.Any = None
         try:
             query_job = await asyncio.to_thread(
                 functools.partial(self.client.query, sql, job_config=job_config)
@@ -119,6 +126,14 @@ class BigQuery(ports.AnalyticalResult):
                 functools.partial(query_job.result, timeout=_BQ_QUERY_TIMEOUT_SECONDS)
             )
             return [dict(row) for row in rows]
+        except TimeoutError as exc:
+            if query_job is not None:
+                try:
+                    await asyncio.to_thread(query_job.cancel)
+                except Exception:
+                    logger.warning("Failed to cancel timed-out BigQuery job.")
+            logger.error("BigQuery analytical query timed out.", exc_info=True)
+            raise errors.DashboardQueryError() from exc
         except Exception as exc:
             logger.error("BigQuery analytical query failed.", exc_info=True)
             raise errors.DashboardQueryError() from exc
@@ -320,7 +335,7 @@ class BigQuery(ports.AnalyticalResult):
         )
         opt_cte_sql, opt_params = dashboard_domain.build_deduped_base_cte(
             self._table_expr(),
-            scope,
+            scope.for_filter_options(),
             dashboard_domain.DashboardFilters(),
             include_non_student_filters=False,
         )
@@ -454,6 +469,7 @@ class BigQuery(ports.AnalyticalResult):
         FROM filtered_rows
         GROUP BY exam_uuid
         ORDER BY date ASC, exam_name ASC
+        LIMIT 500
         """
         )
         # 5. Filter options (RBAC-scoped without dropdown filters)
@@ -536,10 +552,10 @@ class BigQuery(ports.AnalyticalResult):
                 ROUND(comprehension_pct, 1) AS comprehension_pct,
                 latest_rating
             FROM filtered_students
-            WHERE (fluency_pct IS NOT NULL AND fluency_pct < @flu_int_param)
+            WHERE (fluency_pct IS NOT NULL AND ROUND(fluency_pct, 1) < @flu_int_param)
                OR (
                    comprehension_pct IS NOT NULL
-                   AND comprehension_pct < @comp_int_param
+                   AND ROUND(comprehension_pct, 1) < @comp_int_param
                )
                OR (latest_rating IN UNNEST(@int_levels_param))
             ORDER BY LEAST(
@@ -848,6 +864,7 @@ class BigQuery(ports.AnalyticalResult):
         FROM enriched
         WHERE student_uuid = @detail_student_uuid_param
         ORDER BY response_timestamp DESC
+        LIMIT 2000
         """
         )
         rows = await self._run_query(sql, query_params)
@@ -869,7 +886,8 @@ class BigQuery(ports.AnalyticalResult):
         WITH_CTE
         , per_student_group AS (
             SELECT
-                {group_cols},
+                {id_col},
+                {inner_select_cols},
                 student_uuid,
                 COUNT(DISTINCT exam_uuid) AS student_exams,
                 SAFE_DIVIDE(
@@ -894,41 +912,57 @@ class BigQuery(ports.AnalyticalResult):
                     ) AND ai_is_correct IS NOT NULL), 0)
                 ) * 100.0 AS comprehension_pct
             FROM filtered_rows
-            GROUP BY {group_cols}, student_uuid
-        )
+            GROUP BY {id_col}, student_uuid
+        ){extra_cte}
         SELECT
             {select_cols},
-            COUNT(DISTINCT student_uuid) AS students_assessed,
-            SUM(student_exams) AS exams_taken,
-            ROUND(AVG(fluency_pct), 1) AS fluency_pct,
-            ROUND(AVG(comprehension_pct), 1) AS comprehension_pct
-        FROM per_student_group
-        GROUP BY {group_by_cols}
+            COUNT(DISTINCT per_student_group.student_uuid) AS students_assessed,
+            SUM(per_student_group.student_exams) AS exams_taken,
+            ROUND(AVG(per_student_group.fluency_pct), 1) AS fluency_pct,
+            ROUND(AVG(per_student_group.comprehension_pct), 1) AS comprehension_pct
+        FROM per_student_group{extra_join}
+        GROUP BY {id_col}
         ORDER BY {order_by}
+        LIMIT {limit}
         """
 
-        exams_sql = per_group_template.replace("WITH_CTE", cte_sql).format(
-            group_cols="exam_uuid, exam_name, exam_grade",
+        exams_sql = per_group_template.format(
+            id_col="exam_uuid",
+            inner_select_cols="ANY_VALUE(exam_name) AS exam_name, "
+            "ANY_VALUE(exam_grade) AS exam_grade",
+            extra_cte="",
+            extra_join="",
             select_cols="exam_uuid, ANY_VALUE(exam_name) AS exam_name, "
             "ANY_VALUE(exam_grade) AS exam_grade",
-            group_by_cols="exam_uuid",
             order_by="LOWER(exam_name) ASC",
-        )
-        classes_sql = per_group_template.replace("WITH_CTE", cte_sql).format(
-            group_cols="class_uuid, class_name, class_grade, school_name",
+            limit=_COHORT_QUERY_LIMIT,
+        ).replace("WITH_CTE", cte_sql)
+        classes_sql = per_group_template.format(
+            id_col="class_uuid",
+            inner_select_cols="ANY_VALUE(class_name) AS class_name, "
+            "ANY_VALUE(class_grade) AS class_grade, "
+            "ANY_VALUE(school_name) AS school_name",
+            extra_cte="",
+            extra_join="",
             select_cols="class_uuid, ANY_VALUE(class_name) AS class_name, "
             "ANY_VALUE(class_grade) AS class_grade, "
             "ANY_VALUE(school_name) AS school_name",
-            group_by_cols="class_uuid",
             order_by="LOWER(class_name) ASC",
-        )
-        schools_sql = per_group_template.replace("WITH_CTE", cte_sql).format(
-            group_cols="school_uuid, school_name, class_uuid",
-            select_cols="school_uuid, ANY_VALUE(school_name) AS school_name, "
-            "COUNT(DISTINCT class_uuid) AS classes_count",
-            group_by_cols="school_uuid",
+            limit=_COHORT_QUERY_LIMIT,
+        ).replace("WITH_CTE", cte_sql)
+        schools_sql = per_group_template.format(
+            id_col="school_uuid",
+            inner_select_cols="ANY_VALUE(school_name) AS school_name",
+            extra_cte=", school_classes AS ("
+            "SELECT school_uuid, COUNT(DISTINCT class_uuid) AS classes_count "
+            "FROM filtered_rows GROUP BY school_uuid)",
+            extra_join=" LEFT JOIN school_classes USING (school_uuid)",
+            select_cols="school_uuid, "
+            "ANY_VALUE(per_student_group.school_name) AS school_name, "
+            "ANY_VALUE(school_classes.classes_count) AS classes_count",
             order_by="LOWER(school_name) ASC",
-        )
+            limit=_COHORT_QUERY_LIMIT,
+        ).replace("WITH_CTE", cte_sql)
 
         exam_rows, class_rows, school_rows = await asyncio.gather(
             self._run_query(exams_sql, params),

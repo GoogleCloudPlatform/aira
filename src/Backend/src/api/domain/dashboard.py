@@ -83,6 +83,8 @@ MAX_FILTER_IDS: int = 100
 MAX_SEARCH_LENGTH: int = 100
 MAX_EXPORT_ROWS: int = 10_000
 OVERVIEW_INTERVENTION_LIMIT: int = 25
+MIN_FILTER_DATE: datetime.date = datetime.date(2000, 1, 1)
+MAX_FILTER_DATE: datetime.date = datetime.date(2100, 12, 31)
 
 _PUNCT_CLEAN_RE = re.compile(r"[\[\]\.,\(\)!?\-]")
 
@@ -128,6 +130,42 @@ class DashboardAccessScope:
     student_uuid: str | None
     is_empty: bool
     can_drill_down_full_result: bool = True
+    rbac_organizations: list[str] | None = None
+    rbac_groups: list[str] | None = None
+
+    def for_filter_options(self) -> DashboardAccessScope:
+        """Return pre-filter RBAC scope so dropdown options stay populated."""
+        if self.role_view == "admin":
+            return DashboardAccessScope(
+                role_view="admin",
+                allowed_organizations=None,
+                allowed_groups=None,
+                student_uuid=None,
+                is_empty=False,
+                can_drill_down_full_result=self.can_drill_down_full_result,
+            )
+        if self.role_view == "teacher":
+            orgs = (
+                self.rbac_organizations
+                if self.rbac_organizations is not None
+                else self.allowed_organizations
+            )
+            groups = (
+                self.rbac_groups
+                if self.rbac_groups is not None
+                else self.allowed_groups
+            )
+            return DashboardAccessScope(
+                role_view="teacher",
+                allowed_organizations=orgs,
+                allowed_groups=groups,
+                student_uuid=None,
+                is_empty=not orgs or not groups,
+                can_drill_down_full_result=self.can_drill_down_full_result,
+                rbac_organizations=orgs,
+                rbac_groups=groups,
+            )
+        return self
 
 
 def default_kpi_config() -> DashboardKpiConfig:
@@ -217,6 +255,14 @@ def validate_filters(
         raise errors.InvalidDashboardFilter(
             f"At most {MAX_FILTER_IDS} class_ids may be filtered at once."
         )
+    if start_date is not None and (
+        start_date < MIN_FILTER_DATE or start_date > MAX_FILTER_DATE
+    ):
+        raise errors.InvalidDashboardFilter("Date filter is out of supported range.")
+    if end_date is not None and (
+        end_date < MIN_FILTER_DATE or end_date > MAX_FILTER_DATE
+    ):
+        raise errors.InvalidDashboardFilter("Date filter is out of supported range.")
     if start_date is not None and end_date is not None and start_date > end_date:
         raise errors.InvalidDashboardFilter(
             "start_date must be less than or equal to end_date."
@@ -231,8 +277,8 @@ def validate_filters(
         cleaned_q = stripped if stripped else None
 
     return DashboardFilters(
-        school_ids=school_ids if school_ids else None,
-        class_ids=class_ids if class_ids else None,
+        school_ids=list(dict.fromkeys(school_ids)) if school_ids else None,
+        class_ids=list(dict.fromkeys(class_ids)) if class_ids else None,
         grade=grade,
         exam_id=exam_id,
         reading_level=reading_level,
@@ -276,7 +322,9 @@ def resolve_access_scope(
         assigned_groups = {
             str(grp.id) for grp in (getattr(user, "groups", None) or [])
         }
-        can_drill_down = "exam.list" in scopes or "user.impersonate" in scopes
+        can_drill_down = "exam.list" in scopes and (
+            "user.impersonate" in scopes or "user.list" in scopes
+        )
         if not assigned_orgs or not assigned_groups:
             return DashboardAccessScope(
                 role_view="teacher",
@@ -287,15 +335,17 @@ def resolve_access_scope(
                 can_drill_down_full_result=can_drill_down,
             )
 
+        sorted_orgs = sorted(assigned_orgs)
+        sorted_groups = sorted(assigned_groups)
         effective_orgs = (
             sorted(assigned_orgs.intersection(str(oid) for oid in filters.school_ids))
             if filters.school_ids
-            else sorted(assigned_orgs)
+            else sorted_orgs
         )
         effective_groups = (
             sorted(assigned_groups.intersection(str(gid) for gid in filters.class_ids))
             if filters.class_ids
-            else sorted(assigned_groups)
+            else sorted_groups
         )
         is_empty = not effective_orgs or not effective_groups
         return DashboardAccessScope(
@@ -305,6 +355,8 @@ def resolve_access_scope(
             student_uuid=None,
             is_empty=is_empty,
             can_drill_down_full_result=can_drill_down,
+            rbac_organizations=sorted_orgs,
+            rbac_groups=sorted_groups,
         )
 
     if "user" in scopes:
@@ -452,9 +504,12 @@ WITH deduped_raw AS (
         response_amount_hits,
         response_timestamp,
         CASE
-            WHEN user_rating = 'Leitor' THEN 'Leitor Iniciante'
-            WHEN user_rating IS NULL OR TRIM(user_rating) = '' THEN 'Sem Classificação'
-            ELSE user_rating
+            WHEN TRIM(user_rating) = 'Leitor' THEN 'Leitor Iniciante'
+            WHEN TRIM(user_rating) IN (
+                'Pré-leitor 1', 'Pré-leitor 2', 'Pré-leitor 3', 'Pré-leitor 4',
+                'Leitor Iniciante', 'Leitor Fluente', 'Sem Classificação'
+            ) THEN TRIM(user_rating)
+            ELSE 'Sem Classificação'
         END AS normalized_rating,
         result_uuid,
         question_type,
@@ -873,10 +928,10 @@ def compute_overview_from_rows(  # noqa: PLR0912, PLR0915
     kpi_config: DashboardKpiConfig,
 ) -> dict[str, typing.Any]:
     """Compute DashboardOverview payload from in-memory rows (mirroring BigQuery)."""
-    # Filter options come from RBAC-scoped rows without secondary dropdown filters
+    # Filter options come from pre-filter RBAC-scoped rows without dropdown filters
     all_scoped_students, all_scoped_rows = _dedupe_and_enrich_rows(
         raw_rows,
-        scope,
+        scope.for_filter_options(),
         DashboardFilters(),
         apply_non_student_filters=False,
     )
@@ -984,9 +1039,11 @@ def compute_overview_from_rows(  # noqa: PLR0912, PLR0915
     interventions: list[dict[str, typing.Any]] = []
     if scope.role_view != "student":
         for s in students:
+            rounded_flu = _round_opt(s["fluency_pct"])
+            rounded_comp = _round_opt(s["comprehension_pct"])
             reasons = compute_intervention_reasons(
-                fluency_pct=s["fluency_pct"],
-                comprehension_pct=s["comprehension_pct"],
+                fluency_pct=rounded_flu,
+                comprehension_pct=rounded_comp,
                 latest_rating=s["latest_rating"],
                 kpi_config=kpi_config,
             )
@@ -998,8 +1055,8 @@ def compute_overview_from_rows(  # noqa: PLR0912, PLR0915
                         "school_name": s["school_name"],
                         "class_name": s["class_name"],
                         "class_grade": s["class_grade"],
-                        "fluency_pct": _round_opt(s["fluency_pct"]),
-                        "comprehension_pct": _round_opt(s["comprehension_pct"]),
+                        "fluency_pct": rounded_flu,
+                        "comprehension_pct": rounded_comp,
                         "latest_rating": s["latest_rating"],
                         "reasons": reasons,
                     }
@@ -1117,8 +1174,8 @@ def compute_students_page_from_rows(
             "latest_rating": s["latest_rating"],
             "latest_activity": s["latest_activity"],
             "intervention_reasons": compute_intervention_reasons(
-                fluency_pct=s["fluency_pct"],
-                comprehension_pct=s["comprehension_pct"],
+                fluency_pct=_round_opt(s["fluency_pct"]),
+                comprehension_pct=_round_opt(s["comprehension_pct"]),
                 latest_rating=s["latest_rating"],
                 kpi_config=kpi_config,
             ),
@@ -1275,8 +1332,8 @@ def compute_student_detail_from_rows(
             "latest_rating": s["latest_rating"],
             "latest_activity": s["latest_activity"],
             "intervention_reasons": compute_intervention_reasons(
-                fluency_pct=s["fluency_pct"],
-                comprehension_pct=s["comprehension_pct"],
+                fluency_pct=_round_opt(s["fluency_pct"]),
+                comprehension_pct=_round_opt(s["comprehension_pct"]),
                 latest_rating=s["latest_rating"],
                 kpi_config=kpi_config,
             ),

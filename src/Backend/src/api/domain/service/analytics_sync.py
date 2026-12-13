@@ -271,6 +271,23 @@ class AnalyticsSyncService:
 
         return synced_rows, skipped_rows
 
+    async def _record_sync_failure(
+        self, *, enforce_lock: bool, dry_run: bool
+    ) -> None:
+        if not enforce_lock or dry_run:
+            return
+        try:
+            async with self._uow_builder() as uow:
+                await uow.dashboard_settings_repository.record_sync_result(
+                    status="failed",
+                    synced_rows=0,
+                    finished_at=helpers.time_now(),
+                    error_message="Analytics synchronization failed.",
+                )
+                await uow.commit()
+        except Exception:
+            logger.exception("Failed to persist sync failure status.")
+
     async def sync(
         self,
         *,
@@ -314,20 +331,9 @@ class AnalyticsSyncService:
                 synced_at=finished_at,
             )
         except errors.BaseError:
+            await self._record_sync_failure(enforce_lock=enforce_lock, dry_run=dry_run)
             raise
         except Exception as exc:
             logger.exception("Analytics sync failed.")
-            finished_at = helpers.time_now()
-            if enforce_lock and not dry_run:
-                try:
-                    async with self._uow_builder() as uow:
-                        await uow.dashboard_settings_repository.record_sync_result(
-                            status="failed",
-                            synced_rows=0,
-                            finished_at=finished_at,
-                            error_message="Analytics synchronization failed.",
-                        )
-                        await uow.commit()
-                except Exception:
-                    logger.exception("Failed to persist sync failure status.")
+            await self._record_sync_failure(enforce_lock=enforce_lock, dry_run=dry_run)
             raise errors.DashboardQueryError() from exc

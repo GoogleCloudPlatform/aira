@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 import sqlalchemy as sa
-from api import models
+from api import errors, models
 from api.typings import SessionFactory
 from httpx import AsyncClient
 from passlib import context
@@ -372,3 +372,44 @@ async def test_dashboard_sync_idempotent_cooldown_and_stale_lock_recovery(
     assert sync_2.status_code == 200, sync_2.text
     assert sync_2.json()["synced_rows"] == 0
     assert sync_2.json()["skipped_rows"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_dashboard_sync_releases_lock_on_base_error(
+    unauthenticated_client: AsyncClient,
+    session_factory: SessionFactory,
+    mock_analytical: MockAnalyticalResult,
+) -> None:
+    """BaseError (DashboardQueryError) during sync must release lock as failed."""
+    admin, admin_pw = await _create_user_with_scopes(
+        session_factory, ["admin"], name="Sync Fail Admin"
+    )
+    async with session_factory() as session:
+        await session.execute(sa.delete(models.DashboardSetting))
+        await session.commit()
+
+    admin_tok = await _login(unauthenticated_client, admin.email_address, admin_pw)
+    orig_fp = mock_analytical.get_existing_sync_fingerprints
+
+    async def _fail_bq() -> dict[tuple[str, str, str], tuple[typing.Any, ...]]:
+        raise errors.DashboardQueryError()
+
+    mock_analytical.get_existing_sync_fingerprints = _fail_bq  # type: ignore[method-assign]
+    try:
+        failed_sync = await unauthenticated_client.post(
+            "/api/v1/dashboard/sync",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+        )
+        assert failed_sync.status_code == 503
+    finally:
+        mock_analytical.get_existing_sync_fingerprints = orig_fp  # type: ignore[method-assign]
+
+    async with session_factory() as session:
+        row = (
+            await session.execute(
+                sa.select(models.DashboardSetting).where(
+                    models.DashboardSetting.id == 1
+                )
+            )
+        ).scalar_one()
+        assert row.last_sync_status == "failed"

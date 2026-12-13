@@ -261,7 +261,7 @@ class ListExamsWithResults(ports.ListExamsWithResults):
     async def __call__(
         self,
         user_id: uuid.UUID,
-        group_id: uuid.UUID,
+        group_id: uuid.UUID | None = None,
     ) -> list[models.Exam]:
         """
         Method to list all exams.
