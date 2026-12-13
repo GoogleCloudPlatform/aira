@@ -10,6 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter
+from xml.parsers import expat
 
 import pypdf
 from unidecode import unidecode
@@ -210,9 +211,6 @@ def _is_valid_mp4_prefix(prefix: bytes) -> bool:
     return len(prefix) >= 8 and prefix[4:8] in {b"ftyp", b"moov", b"mdat", b"wide"}
 
 
-_MAGIC_VALIDATORS: dict[str, tuple[object, str]] = {}
-
-
 def _check_magic_predicate(canonical_mime: str, prefix: bytes) -> tuple[bool, str]:
     checks: dict[str, tuple[bool, str]] = {
         "application/pdf": (
@@ -284,7 +282,7 @@ def _check_magic_predicate(canonical_mime: str, prefix: bytes) -> tuple[bool, st
             "File content does not match MP3 audio format.",
         ),
     }
-    return checks.get(canonical_mime, (True, ""))
+    return checks.get(canonical_mime, (False, "Unsupported file format."))
 
 
 def validate_magic_bytes(canonical_mime: str, prefix: bytes) -> None:
@@ -361,6 +359,31 @@ def extract_html_text(raw_bytes: bytes) -> str:
     return parser.get_text()
 
 
+def _reject_xml_entities(xml_bytes: bytes) -> None:
+    """Reject DOCTYPE/ENTITY declarations across all encodings (incl. UTF-16/32)."""
+    if _XML_FORBIDDEN_RE.search(xml_bytes):
+        raise errors.ReferenceMaterialExtractionError(
+            "XML entity declarations are not permitted in uploaded documents."
+        )
+    parser = expat.ParserCreate()
+
+    def _forbid(*_args: object) -> None:
+        raise errors.ReferenceMaterialExtractionError(
+            "XML entity declarations are not permitted in uploaded documents."
+        )
+
+    parser.StartDoctypeDeclHandler = _forbid
+    parser.EntityDeclHandler = _forbid
+    parser.UnparsedEntityDeclHandler = _forbid
+    parser.ExternalEntityRefHandler = lambda *_args: 0
+    try:
+        parser.Parse(xml_bytes, True)
+    except expat.ExpatError as exc:
+        raise errors.ReferenceMaterialExtractionError(
+            "Failed to parse XML content in uploaded document."
+        ) from exc
+
+
 def _safe_read_zip_xml_entries(
     raw_bytes: bytes,
     entry_predicate: re.Pattern[str],
@@ -410,10 +433,7 @@ def _safe_read_zip_xml_entries(
                         )
                     chunks.append(chunk)
             xml_bytes = b"".join(chunks)
-            if _XML_FORBIDDEN_RE.search(xml_bytes):
-                raise errors.ReferenceMaterialExtractionError(
-                    "XML entity declarations are not permitted in uploaded documents."
-                )
+            _reject_xml_entities(xml_bytes)
             matched.append((normalized_name, xml_bytes))
         return matched
 
@@ -508,11 +528,17 @@ def inspect_and_extract_pdf_text(raw_bytes: bytes) -> tuple[str, int]:
         )
 
     pages_text: list[str] = []
+    char_budget = MAX_STORED_EXTRACTED_TEXT_LENGTH + 10_000
+    acc_chars = 0
     for page in reader.pages:
         try:
-            pages_text.append(page.extract_text() or "")
+            page_str = page.extract_text() or ""
         except Exception:
-            pages_text.append("")
+            page_str = ""
+        pages_text.append(page_str)
+        acc_chars += len(page_str)
+        if acc_chars >= char_budget:
+            break
     return sanitize_extracted_text("\n\n".join(pages_text)), page_count
 
 

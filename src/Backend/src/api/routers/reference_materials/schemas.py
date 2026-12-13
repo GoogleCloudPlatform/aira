@@ -10,6 +10,14 @@ import pydantic
 
 from api import models
 from api.domain import reference_materials as rm_domain
+from api.helpers import prompt_safety
+
+
+def _sanitize_metadata_field(value: str, *, field_name: str) -> str:
+    cleaned = prompt_safety.strip_control_and_invisible(value).strip()
+    if prompt_safety.contains_dangerous_markup(cleaned):
+        raise ValueError(f"{field_name} contains disallowed markup.")
+    return cleaned
 
 
 class ReferenceMaterialListItem(pydantic.BaseModel):
@@ -49,7 +57,43 @@ class ReferenceMaterialListResponse(pydantic.BaseModel):
     current_page: int
 
 
-class ReferenceMaterialTextCreate(pydantic.BaseModel):
+class _ReferenceMaterialWriteBase(pydantic.BaseModel):
+    """Shared input guard: forbid extra fields, strip control chars, reject markup."""
+
+    class Config:
+        extra = pydantic.Extra.forbid
+
+    @pydantic.validator("title", check_fields=False)
+    @classmethod
+    def _clean_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = _sanitize_metadata_field(value, field_name="Title")
+        if not cleaned:
+            raise ValueError("Title must not be empty.")
+        return cleaned
+
+    @pydantic.validator("description", check_fields=False)
+    @classmethod
+    def _clean_description(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _sanitize_metadata_field(value, field_name="Description") or None
+
+
+def _clean_extracted_text_field(value: str) -> str:
+    cleaned = rm_domain.sanitize_extracted_text(
+        prompt_safety.strip_control_and_invisible(value)
+    )
+    if len(re.sub(r"\s+", "", cleaned)) < rm_domain.MIN_NON_WS_TEXT_CHARS:
+        raise ValueError(
+            f"Text content must have at least {rm_domain.MIN_NON_WS_TEXT_CHARS} "
+            "non-whitespace characters."
+        )
+    return cleaned
+
+
+class ReferenceMaterialTextCreate(_ReferenceMaterialWriteBase):
     """Request body for creating a Reference Material from pasted plain text."""
 
     title: str = pydantic.Field(..., min_length=1, max_length=255)
@@ -58,27 +102,13 @@ class ReferenceMaterialTextCreate(pydantic.BaseModel):
         ..., min_length=1, max_length=rm_domain.MAX_MANUAL_TEXT_LENGTH
     )
 
-    @pydantic.validator("title")
-    @classmethod
-    def _clean_title(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Title must not be empty.")
-        return cleaned
-
     @pydantic.validator("extracted_text")
     @classmethod
     def _clean_text(cls, value: str) -> str:
-        cleaned = rm_domain.sanitize_extracted_text(value)
-        if len(re.sub(r"\s+", "", cleaned)) < rm_domain.MIN_NON_WS_TEXT_CHARS:
-            raise ValueError(
-                f"Text content must have at least {rm_domain.MIN_NON_WS_TEXT_CHARS} "
-                "non-whitespace characters."
-            )
-        return cleaned
+        return _clean_extracted_text_field(value)
 
 
-class ReferenceMaterialRegisterUpload(pydantic.BaseModel):
+class ReferenceMaterialRegisterUpload(_ReferenceMaterialWriteBase):
     """Request body for registering a GCS V4 signed PUT upload."""
 
     title: str = pydantic.Field(..., min_length=1, max_length=255)
@@ -87,12 +117,12 @@ class ReferenceMaterialRegisterUpload(pydantic.BaseModel):
     content_type: str = pydantic.Field(default="", max_length=150)
     size_bytes: int = pydantic.Field(..., gt=0)
 
-    @pydantic.validator("title")
+    @pydantic.validator("filename")
     @classmethod
-    def _clean_title(cls, value: str) -> str:
-        cleaned = value.strip()
+    def _clean_filename(cls, value: str) -> str:
+        cleaned = prompt_safety.strip_control_and_invisible(value).strip()
         if not cleaned:
-            raise ValueError("Title must not be empty.")
+            raise ValueError("Filename must not be empty.")
         return cleaned
 
 
@@ -106,37 +136,19 @@ class ReferenceMaterialRegisterUploadResponse(pydantic.BaseModel):
     status: str
 
 
-class ReferenceMaterialPatch(pydantic.BaseModel):
+class ReferenceMaterialPatch(_ReferenceMaterialWriteBase):
     """Request body for updating Reference Material metadata or extracted text."""
 
     title: str | None = pydantic.Field(default=None, min_length=1, max_length=255)
     description: str | None = pydantic.Field(default=None, max_length=1000)
     extracted_text: str | None = pydantic.Field(
-        default=None, max_length=rm_domain.MAX_MANUAL_TEXT_LENGTH
+        default=None, max_length=rm_domain.MAX_STORED_EXTRACTED_TEXT_LENGTH
     )
-
-    @pydantic.validator("title")
-    @classmethod
-    def _clean_title(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Title must not be empty.")
-        return cleaned
 
     @pydantic.validator("extracted_text")
     @classmethod
     def _clean_text(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = rm_domain.sanitize_extracted_text(value)
-        if len(re.sub(r"\s+", "", cleaned)) < rm_domain.MIN_NON_WS_TEXT_CHARS:
-            raise ValueError(
-                f"Text content must have at least {rm_domain.MIN_NON_WS_TEXT_CHARS} "
-                "non-whitespace characters."
-            )
-        return cleaned
+        return None if value is None else _clean_extracted_text_field(value)
 
 
 class ReferenceMaterialViewUrlResponse(pydantic.BaseModel):

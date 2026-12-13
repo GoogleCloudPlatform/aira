@@ -308,6 +308,7 @@ async def test_reference_material_upload_sync_html_and_xss_safe_view(
     monkeypatch.setattr(MockStorage, "generate_signed_url", _spy_signed_url)
     view_res = await client.get(f"/api/v1/admin/reference-materials/{material_id}/view")
     assert view_res.status_code == 200
+    assert view_res.headers.get("cache-control") == "no-store"
     assert len(captured_opts) == 1
     assert captured_opts[0]["method"] == "GET"
     assert captured_opts[0]["response_type"] == "text/plain"
@@ -522,7 +523,56 @@ async def test_local_dev_async_processing_and_stale_processing_retry(  # noqa: P
     failed_detail = await client.get(f"/api/v1/admin/reference-materials/{fail_id}")
     assert failed_detail.status_code == 200
     assert failed_detail.json()["status"] == "failed"
-    assert "RuntimeError" in (failed_detail.json()["error_message"] or "")
+    err_msg = failed_detail.json()["error_message"] or ""
+    assert "Processing failed." in err_msg
+    assert "RuntimeError" not in err_msg
+
+    # 3b. Query/body boundary hardening & registering /view rejection
+    bad_page = await client.get(
+        "/api/v1/admin/reference-materials", params={"page": 99999999}
+    )
+    assert bad_page.status_code == 422
+    bad_status = await client.get(
+        "/api/v1/admin/reference-materials", params={"status": "not_a_status"}
+    )
+    assert bad_status.status_code == 422
+    extra_field = await client.post(
+        "/api/v1/admin/reference-materials/text",
+        json={
+            "title": "Extra Test",
+            "extracted_text": "Valid educational text for testing extra fields.",
+            "unexpected": True,
+        },
+    )
+    assert extra_field.status_code == 422
+
+    reg_unconfirmed = await client.post(
+        "/api/v1/admin/reference-materials/register-upload",
+        json={
+            "title": "Unconfirmed PDF",
+            "filename": "unconfirmed.pdf",
+            "content_type": "application/pdf",
+            "size_bytes": len(blank_pdf),
+        },
+    )
+    assert reg_unconfirmed.status_code == 201
+    unconf_id = reg_unconfirmed.json()["id"]
+    view_unconf = await client.get(
+        f"/api/v1/admin/reference-materials/{unconf_id}/view"
+    )
+    assert view_unconf.status_code == 409
+    assert view_unconf.json()["code"] == "reference_material_invalid_state"
+
+    stray_gen = await client.post(
+        "/api/v1/processor/generate_question",
+        json={
+            "question_type": "understanding_check",
+            "grade": models.Grades.SECOND_FUND.value,
+            "reference_material_id": material_id,
+        },
+    )
+    assert stray_gen.status_code == 422
+    assert stray_gen.json()["code"] == "reference_material_invalid_for_question_type"
 
     # 4. Stale 'processing' material (>2 min old) can be retried; fresh cannot.
     async with session_factory() as session:

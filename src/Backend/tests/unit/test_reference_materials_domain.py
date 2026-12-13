@@ -197,3 +197,21 @@ def test_select_grounding_material_full_text_and_deterministic_chunking() -> Non
     )
     assert len(selected) <= 30_000
     assert "Mitochondria produce ATP through cellular respiration" in selected
+
+
+def test_utf16_ooxml_doctype_and_fail_closed_magic_bytes() -> None:
+    utf16_xml = (
+        '<?xml version="1.0" encoding="UTF-16"?>'
+        "<!DOCTYPE doc [<!ENTITY xxe 'boom'>]>"
+        "<w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'>"
+        "<w:body><w:p><w:r><w:t>&xxe;</w:t></w:r></w:p></w:body></w:document>"
+    ).encode("utf-16")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("word/document.xml", utf16_xml)
+    with pytest.raises(errors.ReferenceMaterialExtractionError):
+        rm_domain.extract_docx_text(buf.getvalue())
+
+    with pytest.raises(errors.ReferenceMaterialExtractionError):
+        rm_domain.validate_magic_bytes("application/x-unknown-type", b"anything")
+

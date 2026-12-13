@@ -379,6 +379,7 @@ test("reference materials endpoints, services, admin page, RBAC guard, and 3-loc
     assert.match(refServiceSource, /if \(!response\)/);
     assert.match(refServiceSource, /if \(!response\?\.data\)/);
     assert.match(refServiceSource, /export function isReferenceMaterialError\b/);
+    assert.match(refServiceSource, /export function isSafeSignedUrl\b/);
     assert.match(refServiceSource, /audio\/mp3/);
     assert.match(refServiceSource, /audio\/x-wav/);
     assert.match(refServiceSource, /audio\/x-m4a/);
@@ -610,7 +611,10 @@ test("specific knowledge exam authoring uses dynamic picker, non-form inline upl
     );
     assert.match(questionsEditorSource, /['"]reference-materials-picker['"]/);
     assert.match(questionsEditorSource, /page_size:\s*-1/);
-    assert.match(questionsEditorSource, /enabled:\s*!preview\s*&&\s*isEditable\s*&&\s*isAdmin/);
+    assert.match(
+        questionsEditorSource,
+        /enabled:\s*isSpecificKnowledge\s*&&\s*!preview\s*&&\s*isEditable\s*&&\s*isAdmin/
+    );
     assert.match(questionsEditorSource, /isReferenceMaterialReady/);
 
     const textEditorSource = fs.readFileSync(

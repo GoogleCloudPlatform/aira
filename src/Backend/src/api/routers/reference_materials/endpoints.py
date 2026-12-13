@@ -16,7 +16,7 @@ from api.domain import reference_materials as rm_domain
 from api.domain.service.reference_material_processor import (
     ReferenceMaterialProcessorService,
 )
-from api.helpers import auth
+from api.helpers import auth, prompt_safety
 
 from . import schemas
 
@@ -34,10 +34,10 @@ async def list_reference_materials(
     list_query: ports.ListReferenceMaterials = fastapi_injector.Injected(
         ports.ListReferenceMaterials
     ),
-    page: int = fastapi.Query(1, ge=1),
+    page: int = fastapi.Query(1, ge=1, le=10000),
     page_size: int = fastapi.Query(10, ge=-1, le=100),
     q: str | None = fastapi.Query(default=None, max_length=200),
-    status: str | None = fastapi.Query(default=None, max_length=30),
+    status: models.ReferenceMaterialStatus | None = fastapi.Query(default=None),
     include_archived: bool = fastapi.Query(default=False),
 ) -> schemas.ReferenceMaterialListResponse:
     """List Reference Materials (metadata + usage counts, omitting extracted_text)."""
@@ -46,7 +46,7 @@ async def list_reference_materials(
         page_size=page_size,
         page=page,
         query=q,
-        status=status,
+        status=status.value if status is not None else None,
         include_archived=include_archived,
     )
     return schemas.ReferenceMaterialListResponse(
@@ -115,9 +115,9 @@ async def register_upload(
     )
     rm_domain.validate_upload_size(canonical_mime, body.size_bytes)
 
-    safe_original_name = (
-        urllib.parse.unquote(body.filename).replace("/", "_").replace("\\", "_").strip()
-    )[:255]
+    safe_original_name = prompt_safety.strip_control_and_invisible(
+        urllib.parse.unquote(body.filename).replace("/", "_").replace("\\", "_")
+    ).strip()[:255]
     material_id = uuid.uuid4()
     bucket_name = settings.get(
         "kb_bucket_path", f"{settings.get('project_id')}-aira-kb-files"
@@ -333,6 +333,7 @@ async def retry_reference_material(
     response_model=schemas.ReferenceMaterialViewUrlResponse,
 )
 async def get_reference_material_view_url(
+    response: fastapi.Response,
     material_id: uuid.UUID = fastapi.Path(...),
     uow_builder: ports.UnitOfWorkBuilder = fastapi_injector.Injected(
         ports.UnitOfWorkBuilder
@@ -342,6 +343,7 @@ async def get_reference_material_view_url(
     ),
 ) -> schemas.ReferenceMaterialViewUrlResponse:
     """Generate an admin-only XSS-safe signed GET URL for a file-backed material."""
+    response.headers["Cache-Control"] = "no-store"
     async with uow_builder() as uow:
         material = await uow.reference_material_repository.get(material_id)
         if material is None:
@@ -351,29 +353,45 @@ async def get_reference_material_view_url(
             or not material.bucket_name
             or not material.file_path
         ):
-            raise fastapi.HTTPException(
-                status_code=400,
-                detail="Text-only reference materials do not have an attached file.",
+            raise errors.UnsupportedReferenceMaterialFormat(
+                "Text-only reference materials do not have an attached file."
+            )
+        if material.status == models.ReferenceMaterialStatus.REGISTERING.value:
+            raise errors.ReferenceMaterialInvalidState(
+                "File upload has not been confirmed yet."
             )
         bucket_name = material.bucket_name
         file_path = material.file_path
         content_type = material.content_type or ""
+        material_status = material.status
         original_filename = material.original_filename or "reference_material"
 
     storage = storage_factory(bucket_name)
     safe_filename = rm_domain.sanitize_disposition_filename(original_filename)
     is_html = content_type == "text/html"
+    is_ready = material_status == models.ReferenceMaterialStatus.READY.value
     disposition_kind = (
         "attachment"
-        if is_html or content_type in rm_domain.ATTACHMENT_ONLY_VIEW_MIMES
+        if (
+            not is_ready
+            or is_html
+            or content_type in rm_domain.ATTACHMENT_ONLY_VIEW_MIMES
+        )
         else "inline"
+    )
+    pinned_type = (
+        "application/octet-stream"
+        if not is_ready
+        else (
+            "text/plain" if is_html else (content_type or "application/octet-stream")
+        )
     )
     signed_url = await storage.generate_signed_url(
         path=file_path,
         mimetype="",
         method="GET",
         response_disposition=f'{disposition_kind}; filename="{safe_filename}"',
-        response_type="text/plain" if is_html else None,
+        response_type=pinned_type,
     )
     return schemas.ReferenceMaterialViewUrlResponse(url=signed_url)
 

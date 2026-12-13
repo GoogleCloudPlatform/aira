@@ -7,7 +7,9 @@ import contextlib
 import dataclasses
 import datetime
 import logging
+import math
 import os
+import pathlib
 import re
 import uuid
 
@@ -19,7 +21,10 @@ from api.domain.pedagogical_rubrics import SupportedLanguage
 
 logger = logging.getLogger(__name__)
 
-STALE_PROCESSING_RETRY_SECONDS = 120
+STALE_PROCESSING_RETRY_SECONDS = 270
+_FFMPEG_MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+_FFMPEG_TIMEOUT_SECONDS = 120.0
+_MAX_WAV_BYTES = rm_domain.MAX_MEDIA_DURATION_SECONDS * 32_000 + 4096
 
 
 @dataclasses.dataclass
@@ -49,9 +54,12 @@ class ReferenceMaterialProcessorService:
         self._publisher = publisher
         self._get_platform_language = get_platform_language
         self._background_tasks: set[asyncio.Task[None]] = set()
+        self._local_semaphore = asyncio.Semaphore(2)
 
     def _should_process_locally(self) -> bool:
         """Return True when async jobs run in-process (local dev, never Cloud Run)."""
+        if os.environ.get("K_SERVICE"):
+            return False
         explicit = (
             str(self._settings.get("inline_reference_material_processing", ""))
             .strip()
@@ -60,8 +68,6 @@ class ReferenceMaterialProcessorService:
         if explicit in {"1", "true", "yes"}:
             return True
         if explicit in {"0", "false", "no"}:
-            return False
-        if os.environ.get("K_SERVICE"):
             return False
         if os.environ.get("PYTEST_CURRENT_TEST"):
             return False
@@ -86,7 +92,8 @@ class ReferenceMaterialProcessorService:
 
     async def _run_local_background_job(self, material_id: uuid.UUID) -> None:
         try:
-            await self.process_material(material_id)
+            async with self._local_semaphore:
+                await self.process_material(material_id)
         except Exception as exc:
             logger.exception(
                 "Local background extraction failed for reference material %s (%s).",
@@ -95,7 +102,7 @@ class ReferenceMaterialProcessorService:
             )
             await self._mark_failed(
                 material_id,
-                f"Processing failed locally ({type(exc).__name__}).",
+                "Processing failed. Please retry or replace the file.",
             )
 
     async def _resolve_language(self) -> SupportedLanguage:
@@ -106,6 +113,28 @@ class ReferenceMaterialProcessorService:
                 "Failed to resolve platform language; falling back to pt-BR."
             )
             return SupportedLanguage.PT_BR
+
+    async def _verify_blob_integrity(
+        self, storage: ports.Storage, file_path: str, content_type: str
+    ) -> int:
+        actual_size = await storage.get_blob_size(file_path)
+        if actual_size is None:
+            raise errors.ReferenceMaterialExtractionError(
+                "Uploaded file was not found in storage."
+            )
+        rm_domain.validate_upload_size(content_type, actual_size)
+        prefix = await storage.read_blob_prefix(file_path, max_bytes=8192)
+        rm_domain.validate_magic_bytes(content_type, prefix)
+        return actual_size
+
+    async def _dispatch_async_or_fail(self, material_id: uuid.UUID) -> None:
+        try:
+            await self._publish_async_job(material_id)
+        except Exception:
+            await self._mark_failed(
+                material_id, "Failed to schedule processing. Please retry."
+            )
+            raise
 
     async def _publish_async_job(self, material_id: uuid.UUID) -> None:
         if self._should_process_locally():
@@ -163,20 +192,13 @@ class ReferenceMaterialProcessorService:
             content_type = material.content_type
 
         storage = self._storage_factory(bucket_name)
-        actual_size = await storage.get_blob_size(file_path)
-        if actual_size is None:
-            await self._mark_failed(
-                material_id, "Uploaded file was not found in storage."
-            )
-            raise errors.ReferenceMaterialExtractionError(
-                "Uploaded file was not found in storage."
-            )
-
         try:
-            rm_domain.validate_upload_size(content_type, actual_size)
-            prefix = await storage.read_blob_prefix(file_path, max_bytes=8192)
-            rm_domain.validate_magic_bytes(content_type, prefix)
+            actual_size = await self._verify_blob_integrity(
+                storage, file_path, content_type
+            )
         except errors.BaseError as exc:
+            with contextlib.suppress(Exception):
+                await storage.delete_blob(file_path)
             await self._mark_failed(material_id, str(exc.output.get("message", "")))
             raise
 
@@ -197,6 +219,10 @@ class ReferenceMaterialProcessorService:
             mat = await uow.reference_material_repository.get_with_text(material_id)
             if mat is None:
                 raise errors.ReferenceMaterialNotFound()
+            if mat.status != models.ReferenceMaterialStatus.REGISTERING.value:
+                raise errors.ReferenceMaterialInvalidState(
+                    f"Cannot confirm upload in status '{mat.status}'."
+                )
             mat.size_bytes = actual_size
             mat.status = models.ReferenceMaterialStatus.PROCESSING.value
             mat.error_message = None
@@ -211,7 +237,7 @@ class ReferenceMaterialProcessorService:
                     material_id
                 )
             )
-        await self._publish_async_job(material_id)
+        await self._dispatch_async_or_fail(material_id)
         return mat, ref_count, is_locked
 
     async def _confirm_sync_file(
@@ -225,13 +251,13 @@ class ReferenceMaterialProcessorService:
     ) -> tuple[models.ReferenceMaterial, int, bool]:
         storage = self._storage_factory(bucket_name)
         local_path: str | None = None
+        run_id = uuid.uuid4().hex[:8]
         try:
             local_path = await storage.download(
                 f"gs://{bucket_name}/{file_path}",
-                f"rm_sync_{material_id}",
+                f"rm_sync_{material_id}_{run_id}",
             )
-            with open(local_path, "rb") as file_obj:
-                raw_bytes = file_obj.read()
+            raw_bytes = await asyncio.to_thread(pathlib.Path(local_path).read_bytes)
 
             if content_type == "application/pdf":
                 extracted_text, page_count = await asyncio.to_thread(
@@ -249,6 +275,13 @@ class ReferenceMaterialProcessorService:
                         )
                         if mat is None:
                             raise errors.ReferenceMaterialNotFound()
+                        if (
+                            mat.status
+                            != models.ReferenceMaterialStatus.REGISTERING.value
+                        ):
+                            raise errors.ReferenceMaterialInvalidState(
+                                f"Cannot confirm upload in status '{mat.status}'."
+                            )
                         mat.size_bytes = actual_size
                         mat.status = models.ReferenceMaterialStatus.PROCESSING.value
                         mat.error_message = None
@@ -256,11 +289,11 @@ class ReferenceMaterialProcessorService:
                         repo = uow.reference_material_repository
                         ref_count = await repo.count_question_references(material_id)
                         is_locked = await repo.has_started_referencing_exam(material_id)
-                    await self._publish_async_job(material_id)
+                    await self._dispatch_async_or_fail(material_id)
                     return mat, ref_count, is_locked
             else:
-                extracted_text = rm_domain.extract_sync_document_text(
-                    content_type, raw_bytes
+                extracted_text = await asyncio.to_thread(
+                    rm_domain.extract_sync_document_text, content_type, raw_bytes
                 )
 
             non_ws_len = len(re.sub(r"\s+", "", extracted_text))
@@ -314,12 +347,12 @@ class ReferenceMaterialProcessorService:
 
         storage = self._storage_factory(bucket_name)
         local_path: str | None = None
-        local_wav_path: str | None = None
-        temp_gcs_path: str | None = None
+        run_id = uuid.uuid4().hex[:8]
         try:
+            await self._verify_blob_integrity(storage, file_path, content_type)
             local_path = await storage.download(
                 f"gs://{bucket_name}/{file_path}",
-                f"rm_async_{material_id}",
+                f"rm_async_{material_id}_{run_id}",
             )
             language = await self._resolve_language()
             extracted_text = await self._extract_async_payload(
@@ -329,10 +362,8 @@ class ReferenceMaterialProcessorService:
                 content_type=content_type,
                 storage=storage,
                 language=language,
+                run_id=run_id,
             )
-            if content_type.startswith(("audio/", "video/")):
-                temp_gcs_path = f"reference-materials/{material_id}/temp_audio.wav"
-                local_wav_path = f"/tmp/rm_wav_{material_id}.wav"
 
             cleaned = rm_domain.sanitize_extracted_text(extracted_text)
             if len(re.sub(r"\s+", "", cleaned)) < rm_domain.MIN_NON_WS_TEXT_CHARS:
@@ -359,12 +390,6 @@ class ReferenceMaterialProcessorService:
             if local_path:
                 with contextlib.suppress(OSError):
                     os.remove(local_path)
-            if local_wav_path:
-                with contextlib.suppress(OSError):
-                    os.remove(local_wav_path)
-            if temp_gcs_path:
-                with contextlib.suppress(Exception):
-                    await storage.delete_blob(temp_gcs_path)
 
     async def _extract_async_payload(
         self,
@@ -375,10 +400,16 @@ class ReferenceMaterialProcessorService:
         content_type: str,
         storage: ports.Storage,
         language: SupportedLanguage,
+        run_id: str,
     ) -> str:
+        if content_type in rm_domain.SYNC_EXTRACTION_MIMES:
+            raw_bytes = await asyncio.to_thread(pathlib.Path(local_path).read_bytes)
+            return await asyncio.to_thread(
+                rm_domain.extract_sync_document_text, content_type, raw_bytes
+            )
+
         if content_type == "application/pdf":
-            with open(local_path, "rb") as file_obj:
-                raw_bytes = file_obj.read()
+            raw_bytes = await asyncio.to_thread(pathlib.Path(local_path).read_bytes)
             text_layer, _ = await asyncio.to_thread(
                 rm_domain.inspect_and_extract_pdf_text, raw_bytes
             )
@@ -399,8 +430,7 @@ class ReferenceMaterialProcessorService:
             return "\n\n".join(batch_texts)
 
         if content_type in rm_domain.IMAGE_OCR_MIMES:
-            with open(local_path, "rb") as file_obj:
-                raw_bytes = file_obj.read()
+            raw_bytes = await asyncio.to_thread(pathlib.Path(local_path).read_bytes)
             return await self._gen_ai.extract_text_from_media(
                 mime_type=content_type,
                 file_bytes=raw_bytes,
@@ -414,6 +444,7 @@ class ReferenceMaterialProcessorService:
                 bucket_name=bucket_name,
                 storage=storage,
                 language=language,
+                run_id=run_id,
             )
 
         raise errors.UnsupportedReferenceMaterialFormat()
@@ -426,6 +457,7 @@ class ReferenceMaterialProcessorService:
         bucket_name: str,
         storage: ports.Storage,
         language: SupportedLanguage,
+        run_id: str,
     ) -> str:
         try:
             probe = await asyncio.to_thread(ffmpeg.probe, local_path)
@@ -435,53 +467,90 @@ class ReferenceMaterialProcessorService:
             ) from exc
 
         streams = probe.get("streams", []) if isinstance(probe, dict) else []
-        has_audio = any(
-            isinstance(stream, dict) and stream.get("codec_type") == "audio"
+        audio_streams = [
+            stream
             for stream in streams
-        )
-        if not has_audio:
+            if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+        ]
+        if not audio_streams:
             raise errors.ReferenceMaterialExtractionError(
                 "Uploaded video has no audio track to transcribe."
             )
 
-        duration_raw = (
-            probe.get("format", {}).get("duration") if isinstance(probe, dict) else None
-        )
-        if duration_raw is not None:
+        duration_candidates = [
+            probe.get("format", {}).get("duration")
+            if isinstance(probe, dict)
+            else None,
+            *[s.get("duration") for s in audio_streams],
+        ]
+        for duration_raw in duration_candidates:
+            if duration_raw is None or str(duration_raw).strip().upper() == "N/A":
+                continue
             try:
                 duration_sec = float(duration_raw)
             except (TypeError, ValueError):
-                duration_sec = 0.0
-            if duration_sec > rm_domain.MAX_MEDIA_DURATION_SECONDS:
+                continue
+            if (
+                not math.isfinite(duration_sec)
+                or duration_sec > rm_domain.MAX_MEDIA_DURATION_SECONDS
+            ):
                 raise errors.ReferenceMaterialExtractionError(
                     "Audio/video exceeds the maximum supported duration of 30 minutes."
                 )
 
-        local_wav_path = f"/tmp/rm_wav_{material_id}.wav"
-        temp_gcs_path = f"reference-materials/{material_id}/temp_audio.wav"
+        local_wav_path = f"/tmp/rm_wav_{material_id}_{run_id}.wav"
+        temp_gcs_path = f"reference-materials/{material_id}/temp_audio_{run_id}.wav"
+        uploaded_temp = False
         try:
-            await asyncio.to_thread(
-                ffmpeg.input(local_path)
-                .output(local_wav_path, acodec="pcm_s16le", ac=1, ar=16000)
-                .overwrite_output()
-                .run,
-                quiet=True,
-            )
-        except Exception as exc:
-            raise errors.ReferenceMaterialExtractionError(
-                "Failed to convert media file to WAV audio for transcription."
-            ) from exc
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        ffmpeg.input(local_path)
+                        .output(
+                            local_wav_path,
+                            acodec="pcm_s16le",
+                            ac=1,
+                            ar=16000,
+                            t=rm_domain.MAX_MEDIA_DURATION_SECONDS + 1,
+                            fs=_FFMPEG_MAX_OUTPUT_BYTES,
+                        )
+                        .overwrite_output()
+                        .run,
+                        quiet=True,
+                    ),
+                    timeout=_FFMPEG_TIMEOUT_SECONDS,
+                )
+            except Exception as exc:
+                raise errors.ReferenceMaterialExtractionError(
+                    "Failed to convert media file to WAV audio for transcription."
+                ) from exc
 
-        await storage.upload_by_file(temp_gcs_path, local_wav_path)
-        speech = dependencies.get_speech_to_text(
-            "v2", self._settings, storage, language=language.value
-        )
-        return await speech.transcribe_media(
-            path=f"gs://{bucket_name}/{temp_gcs_path}",
-            sample_rate=16000,
-            channels=1,
-            timeout_seconds=240.0,
-        )
+            if (
+                os.path.exists(local_wav_path)
+                and os.path.getsize(local_wav_path) > _MAX_WAV_BYTES
+            ):
+                raise errors.ReferenceMaterialExtractionError(
+                    "Audio/video exceeds the maximum supported duration of 30 minutes."
+                )
+
+            await storage.upload_by_file(temp_gcs_path, local_wav_path)
+            uploaded_temp = True
+            speech = dependencies.get_speech_to_text(
+                "v2", self._settings, storage, language=language.value
+            )
+            return await speech.transcribe_media(
+                path=f"gs://{bucket_name}/{temp_gcs_path}",
+                sample_rate=16000,
+                channels=1,
+                timeout_seconds=240.0,
+            )
+        finally:
+            with contextlib.suppress(OSError):
+                if os.path.exists(local_wav_path):
+                    os.remove(local_wav_path)
+            if uploaded_temp:
+                with contextlib.suppress(Exception):
+                    await storage.delete_blob(temp_gcs_path)
 
     async def retry_material(
         self, material_id: uuid.UUID
@@ -528,5 +597,5 @@ class ReferenceMaterialProcessorService:
                     material_id
                 )
             )
-        await self._publish_async_job(material_id)
+        await self._dispatch_async_or_fail(material_id)
         return mat, ref_count, is_locked

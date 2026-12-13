@@ -884,6 +884,11 @@ async def generate_question(
     body: schemas.GenerateQuestion = fastapi.Body(...),
 ) -> schemas.GeneratedQuestion:
     reference_material_text: str | None = None
+    if (
+        body.question_type != models.QuestionType.SPECIFIC_KNOWLEDGE
+        and body.reference_material_id is not None
+    ):
+        raise errors.ReferenceMaterialInvalidForQuestionType()
     if body.question_type == models.QuestionType.SPECIFIC_KNOWLEDGE:
         if body.reference_material_id is not None:
             entry = await get_reference_material(body.reference_material_id)

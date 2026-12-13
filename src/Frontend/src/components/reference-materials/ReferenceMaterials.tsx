@@ -75,7 +75,7 @@ import { Textarea } from "@/components/ui/textarea";
 import Loading from "@/components/loading/Loading";
 
 const PAGE_SIZE = 10;
-const STALE_PROCESSING_MS = 2 * 60 * 1000;
+const STALE_PROCESSING_MS = 270 * 1000;
 
 const canRetryMaterial = (item: IReferenceMaterialListItem): boolean => {
     if (item.source_type !== "file") return false;
@@ -166,6 +166,7 @@ const ReferenceMaterials: React.FC = () => {
         enabled: isAdmin,
         retry: false,
         refetchInterval: (query) => {
+            if (query.state.errorUpdateCount >= 5) return false;
             const items = query.state.data?.items ?? [];
             const hasActiveJob = items.some(
                 (item) => item.status === "processing" || item.status === "registering"
@@ -177,6 +178,8 @@ const ReferenceMaterials: React.FC = () => {
     const {
         data: detailData,
         isLoading: isLoadingDetail,
+        isError: isDetailError,
+        refetch: refetchDetail,
     } = useQuery<IReferenceMaterialDetail>({
         queryKey: ["reference-material", selectedMaterialId],
         queryFn: () => getReferenceMaterialById(selectedMaterialId as string),
@@ -269,6 +272,7 @@ const ReferenceMaterials: React.FC = () => {
         onError: (error: unknown) => {
             setUploadStage("idle");
             setUploadProgress(0);
+            queryClient.invalidateQueries({ queryKey: ["reference-materials"] });
             if (isSilent404Error(error)) return;
             if (
                 error instanceof Error &&
@@ -638,7 +642,8 @@ const ReferenceMaterials: React.FC = () => {
                                                 >
                                                     <Pencil className="h-4 w-4" />
                                                 </Button>
-                                                {item.source_type === "file" && (
+                                                {item.source_type === "file" &&
+                                                    item.status !== "registering" && (
                                                     <Button
                                                         type="button"
                                                         variant="ghost"
@@ -843,7 +848,14 @@ const ReferenceMaterials: React.FC = () => {
             </Dialog>
 
             {/* Upload File Modal */}
-            <Dialog open={isUploadModalOpen} onOpenChange={setIsUploadModalOpen}>
+            <Dialog
+                open={isUploadModalOpen}
+                onOpenChange={(open) => {
+                    if (!uploadFileMutation.isPending) {
+                        setIsUploadModalOpen(open);
+                    }
+                }}
+            >
                 <DialogContent className="sm:max-w-xl text-slate-800 dark:text-slate-100">
                     <DialogHeader>
                         <DialogTitle>
@@ -959,9 +971,22 @@ const ReferenceMaterials: React.FC = () => {
                         </SheetDescription>
                     </SheetHeader>
 
-                    {isLoadingDetail || !detailData ? (
+                    {isLoadingDetail ? (
                         <div className="flex items-center justify-center p-10">
                             <Loading style="vertical" text={true} />
+                        </div>
+                    ) : isDetailError || !detailData ? (
+                        <div className="flex flex-col items-center gap-3 p-8 text-center">
+                            <p className="text-sm text-red-700 dark:text-red-300">
+                                {t("reference_materials.error_loading")}
+                            </p>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => refetchDetail()}
+                            >
+                                {t("reference_materials.retry_loading")}
+                            </Button>
                         </div>
                     ) : (
                         <div className="mt-6 space-y-5">
@@ -984,7 +1009,8 @@ const ReferenceMaterials: React.FC = () => {
                                     )}
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                    {detailData.source_type === "file" && (
+                                    {detailData.source_type === "file" &&
+                                        detailData.status !== "registering" && (
                                         <Button
                                             type="button"
                                             variant="outline"

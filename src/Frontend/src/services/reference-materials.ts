@@ -164,13 +164,32 @@ export function validateReferenceMaterialFile(
         };
     }
     const maxBytes = MAX_BYTES_BY_MIME[contentType];
-    if (!maxBytes || file.size <= 0 || file.size > maxBytes) {
+    if (file.size <= 0) {
+        return {
+            ok: false,
+            errorKey: "toast.errors.form.reference_material_extraction_error",
+        };
+    }
+    if (!maxBytes || file.size > maxBytes) {
         return {
             ok: false,
             errorKey: "toast.errors.form.reference_material_too_large",
         };
     }
     return { ok: true, contentType };
+}
+
+export function isSafeSignedUrl(rawUrl: string): boolean {
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol === "https:") return true;
+        return (
+            parsed.protocol === "http:" &&
+            (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+        );
+    } catch {
+        return false;
+    }
 }
 
 export interface IListReferenceMaterialsParams {
@@ -254,8 +273,12 @@ export async function uploadFileToSignedUrl(
     contentType: string,
     onProgress?: (percent: number) => void
 ): Promise<void> {
+    if (!isSafeSignedUrl(signedUrl)) {
+        throw new Error("Unsafe upload URL");
+    }
     await axios.put(signedUrl, file, {
         headers: { "Content-Type": contentType },
+        timeout: 300_000,
         onUploadProgress: (event: AxiosProgressEvent) => {
             if (onProgress && event.total && event.total > 0) {
                 const percent = Math.min(
@@ -372,8 +395,8 @@ export async function getReferenceMaterialViewUrl(
     const response = await api.get<IReferenceMaterialViewResponse>(
         `${ENDPOINT_REFERENCE_MATERIALS}/${encodeURIComponent(id)}/view`
     );
-    if (!response?.data) {
-        throw new Error("Empty view URL response");
+    if (!response?.data?.url || !isSafeSignedUrl(response.data.url)) {
+        throw new Error("Invalid view URL response");
     }
     return response.data;
 }

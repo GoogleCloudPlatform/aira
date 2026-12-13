@@ -210,7 +210,6 @@ const QuestionsEditor: React.FC<TQuestionEditorProps> = ({
     const [showInlineCreate, setShowInlineCreate] = useState<boolean>(false);
     const [inlineMode, setInlineMode] = useState<'file' | 'text'>('file');
     const [inlineTitle, setInlineTitle] = useState<string>('');
-    const [inlineDescription, setInlineDescription] = useState<string>('');
     const [inlineTextContent, setInlineTextContent] = useState<string>('');
     const [inlineFile, setInlineFile] = useState<File | null>(null);
     const [inlineUploadProgress, setInlineUploadProgress] = useState<number>(0);
@@ -259,7 +258,7 @@ const QuestionsEditor: React.FC<TQuestionEditorProps> = ({
                 status: 'ready',
                 include_archived: false,
             }),
-        enabled: !preview && isEditable && isAdmin,
+        enabled: isSpecificKnowledge && !preview && isEditable && isAdmin,
         refetchOnMount: 'always',
         refetchOnWindowFocus: false,
         retry: 1,
@@ -311,7 +310,6 @@ const QuestionsEditor: React.FC<TQuestionEditorProps> = ({
         queryClient.invalidateQueries({ queryKey: ['reference-materials'] });
         setShowInlineCreate(false);
         setInlineTitle('');
-        setInlineDescription('');
         setInlineTextContent('');
         setInlineFile(null);
         setInlineUploadProgress(0);
@@ -322,7 +320,7 @@ const QuestionsEditor: React.FC<TQuestionEditorProps> = ({
         mutationFn: () =>
             createTextReferenceMaterial({
                 title: inlineTitle.trim(),
-                description: inlineDescription.trim() || null,
+                description: null,
                 extracted_text: inlineTextContent,
             }),
         onSuccess: (created) => {
@@ -348,7 +346,7 @@ const QuestionsEditor: React.FC<TQuestionEditorProps> = ({
             const title = inlineTitle.trim() || stripFileExtension(inlineFile.name);
             return uploadReferenceMaterialFile({
                 title,
-                description: inlineDescription.trim() || null,
+                description: null,
                 file: inlineFile,
                 contentType: validation.contentType,
                 onProgress: (percent) => {
@@ -366,6 +364,7 @@ const QuestionsEditor: React.FC<TQuestionEditorProps> = ({
         onError: (error: unknown) => {
             setInlineUploadStage('idle');
             setInlineUploadProgress(0);
+            queryClient.invalidateQueries({ queryKey: ['reference-materials'] });
             if (error instanceof Error && error.message.startsWith('toast.errors.form.')) {
                 toast.error(t(error.message));
                 return;
