@@ -236,14 +236,34 @@ async def list_dashboard(
     ),
     groups: list[str] | None = fastapi.Query(default=None),
     organizations: list[str] | None = fastapi.Query(default=None),
-    school_region: str | None = fastapi.Query(default=None),
-    school_city: str | None = fastapi.Query(default=None),
-    exam_name: str | None = fastapi.Query(default=None),
-    school_name: str | None = fastapi.Query(default=None),
-    class_name: str | None = fastapi.Query(default=None),
+    school_region: str | None = fastapi.Query(default=None, max_length=100),
+    school_city: str | None = fastapi.Query(default=None, max_length=100),
+    exam_name: str | None = fastapi.Query(default=None, max_length=100),
+    school_name: str | None = fastapi.Query(default=None, max_length=100),
+    class_name: str | None = fastapi.Query(default=None, max_length=100),
     exam_start_date: datetime | None = fastapi.Query(default=None),
     exam_end_date: datetime | None = fastapi.Query(default=None),
 ) -> list[UserResult]:
+    if groups is not None and len(groups) > dashboard_domain.MAX_FILTER_IDS:
+        raise errors.InvalidDashboardFilter(
+            f"At most {dashboard_domain.MAX_FILTER_IDS} groups may be filtered at once."
+        )
+    if (
+        organizations is not None
+        and len(organizations) > dashboard_domain.MAX_FILTER_IDS
+    ):
+        raise errors.InvalidDashboardFilter(
+            f"At most {dashboard_domain.MAX_FILTER_IDS} organizations "
+            "may be filtered at once."
+        )
+    if (
+        exam_start_date is not None
+        and exam_end_date is not None
+        and exam_start_date > exam_end_date
+    ):
+        raise errors.InvalidDashboardFilter(
+            "exam_start_date must be less than or equal to exam_end_date."
+        )
     current_session = await session_manager.get_current_session()
     scopes = set(current_session.user.role.scopes or [])
     student_uuid: str | None = None

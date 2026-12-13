@@ -32,7 +32,7 @@ class DashboardSettingsUpdate(pydantic.BaseModel):
     fluency_intervention_pct: int = pydantic.Field(..., ge=0, le=99)
     comprehension_target_pct: int = pydantic.Field(..., ge=1, le=100)
     comprehension_intervention_pct: int = pydantic.Field(..., ge=0, le=99)
-    intervention_reading_levels: list[str] = pydantic.Field(
+    intervention_reading_levels: list[pydantic.constr(max_length=64)] = pydantic.Field(  # type: ignore[valid-type]
         ..., max_items=len(dashboard_domain.VALID_READING_LEVEL_VALUES)
     )
 
@@ -46,7 +46,7 @@ class DashboardSettingsUpdate(pydantic.BaseModel):
         normalized: list[str] = []
         for item in value:
             if item not in dashboard_domain.VALID_READING_LEVEL_VALUES:
-                raise ValueError(f"Invalid reading level: {item}")
+                raise ValueError("Invalid reading level.")
             if item not in seen:
                 seen.add(item)
                 normalized.append(item)

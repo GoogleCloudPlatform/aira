@@ -11,6 +11,7 @@ import uuid
 
 import fastapi
 import fastapi_injector
+import pydantic
 from fastapi.responses import StreamingResponse
 
 from api import dependencies, errors, helpers, models, ports
@@ -39,18 +40,23 @@ def parse_dashboard_filters(
     class_ids: list[uuid.UUID] | None = fastapi.Query(default=None),
     grade: models.Grades | None = fastapi.Query(default=None),
     exam_id: uuid.UUID | None = fastapi.Query(default=None),
-    reading_level: models.UserRating | None = fastapi.Query(default=None),
+    reading_level: str | None = fastapi.Query(default=None, max_length=64),
     start_date: datetime.date | None = fastapi.Query(default=None),
     end_date: datetime.date | None = fastapi.Query(default=None),
     q: str | None = fastapi.Query(default=None, max_length=100),
 ) -> dashboard_domain.DashboardFilters:
     """Explicit FastAPI query dependency (avoids Pydantic v1 Depends list-drop bug)."""
+    parsed_level: models.UserRating | None = None
+    if reading_level is not None:
+        if reading_level not in dashboard_domain.VALID_READING_LEVEL_VALUES:
+            raise errors.InvalidDashboardFilter("Invalid reading_level parameter.")
+        parsed_level = models.UserRating(reading_level)
     return dashboard_domain.validate_filters(
         school_ids=school_ids,
         class_ids=class_ids,
         grade=grade,
         exam_id=exam_id,
-        reading_level=reading_level,
+        reading_level=parsed_level,
         start_date=start_date,
         end_date=end_date,
         q=q,
@@ -93,6 +99,19 @@ async def _resolve_live_scope(
     return current_session, scope
 
 
+_ResponseT = typing.TypeVar("_ResponseT", bound=pydantic.BaseModel)
+
+
+def _parse_response(
+    model_cls: type[_ResponseT], payload: typing.Any
+) -> _ResponseT:
+    try:
+        return model_cls.parse_obj(payload)
+    except pydantic.ValidationError as exc:
+        logger.exception("Failed to serialize analytical dashboard response.")
+        raise errors.DashboardQueryError() from exc
+
+
 async def _run_analytical_query(coro: typing.Awaitable[typing.Any]) -> typing.Any:
     try:
         return await coro
@@ -133,7 +152,7 @@ async def get_dashboard_overview(
     payload["kpi_settings"] = _serialize_settings(
         kpi_config, include_sync_meta=(scope.role_view == "admin")
     )
-    return schemas.DashboardOverviewResponse.parse_obj(payload)
+    return _parse_response(schemas.DashboardOverviewResponse, payload)
 
 
 @router.get(
@@ -149,8 +168,8 @@ async def list_dashboard_students(
     ),
     page: int = fastapi.Query(default=1, ge=1, le=10_000),
     page_size: int = fastapi.Query(default=20, ge=10, le=100),
-    sort_by: str = fastapi.Query(default="latest_activity"),
-    sort_dir: str = fastapi.Query(default="desc"),
+    sort_by: str = fastapi.Query(default="latest_activity", max_length=32),
+    sort_dir: str = fastapi.Query(default="desc", max_length=8),
     session_manager: sess_mg.SessionManager = fastapi.Depends(
         dependencies.get_session_manager
     ),
@@ -163,9 +182,9 @@ async def list_dashboard_students(
 ) -> schemas.DashboardStudentsPageResponse:
     """Return server-paginated, server-sorted student performance rows."""
     if sort_by not in _ALLOWED_SORT_BY:
-        raise errors.InvalidDashboardFilter(f"Invalid sort_by: {sort_by}")
+        raise errors.InvalidDashboardFilter("Invalid sort_by parameter.")
     if sort_dir not in _ALLOWED_SORT_DIR:
-        raise errors.InvalidDashboardFilter(f"Invalid sort_dir: {sort_dir}")
+        raise errors.InvalidDashboardFilter("Invalid sort_dir parameter.")
 
     _, scope = await _resolve_live_scope(
         session_manager, filters, educator_only=True
@@ -182,7 +201,7 @@ async def list_dashboard_students(
             sort_dir=sort_dir,
         )
     )
-    return schemas.DashboardStudentsPageResponse.parse_obj(payload)
+    return _parse_response(schemas.DashboardStudentsPageResponse, payload)
 
 
 @router.get(
@@ -210,7 +229,7 @@ async def get_dashboard_exams_cohorts(
     payload = await _run_analytical_query(
         analytical.get_dashboard_exams_cohorts(scope, filters)
     )
-    return schemas.DashboardExamsCohortsResponse.parse_obj(payload)
+    return _parse_response(schemas.DashboardExamsCohortsResponse, payload)
 
 
 @router.get(
@@ -419,6 +438,39 @@ async def trigger_dashboard_sync(
     )
 
 
+async def _resolve_pg_finished_exam_ids(
+    *,
+    scope: dashboard_domain.DashboardAccessScope,
+    student_id: uuid.UUID,
+    shared_group_ids: list[uuid.UUID],
+    student_groups: list[models.Group] | None,
+    get_user: ports.GetUser,
+    exams_with_result: ports.ListExamsWithResults,
+) -> set[str]:
+    """Return PostgreSQL exam UUIDs with full results inside the caller's scope."""
+    if not scope.can_drill_down_full_result:
+        return set()
+    if scope.role_view == "admin":
+        try:
+            await get_user(user_id=student_id)
+            pg_exams = await exams_with_result(user_id=student_id, group_id=None)
+            return {str(exam.id) for exam in pg_exams}
+        except errors.NotFound:
+            return set()
+    if scope.role_view == "teacher":
+        finished: set[str] = set()
+        for gid in shared_group_ids:
+            pg_exams = await exams_with_result(user_id=student_id, group_id=gid)
+            finished.update(str(exam.id) for exam in pg_exams)
+        return finished
+    if scope.role_view == "student" and student_groups:
+        pg_exams = await exams_with_result(
+            user_id=student_id, group_id=student_groups[0].id
+        )
+        return {str(exam.id) for exam in pg_exams}
+    return set()
+
+
 @router.get(
     "/students/{student_id}",
     dependencies=[
@@ -448,6 +500,7 @@ async def get_dashboard_student_detail(
     """Return on-demand student drill-down with strict RBAC & anti-oracle checks."""
     current_session, scope = await _resolve_live_scope(session_manager, filters)
 
+    shared_group_ids: list[uuid.UUID] = []
     if scope.role_view == "student":
         if str(student_id) != scope.student_uuid:
             raise errors.Forbidden()
@@ -467,29 +520,19 @@ async def get_dashboard_student_detail(
         }
         allowed_orgs = set(scope.allowed_organizations or [])
         allowed_groups = set(scope.allowed_groups or [])
-        if not target_orgs.intersection(allowed_orgs) or not target_groups.intersection(
-            allowed_groups
-        ):
+        shared_groups = target_groups.intersection(allowed_groups)
+        if not target_orgs.intersection(allowed_orgs) or not shared_groups:
             raise errors.Forbidden()
+        shared_group_ids = [uuid.UUID(gid) for gid in sorted(shared_groups)]
 
-    pg_finished_exam_ids: set[str] = set()
-    if scope.can_drill_down_full_result:
-        if scope.role_view == "admin":
-            try:
-                await get_user(user_id=student_id)
-                pg_exams = await exams_with_result(user_id=student_id, group_id=None)
-                pg_finished_exam_ids = {str(exam.id) for exam in pg_exams}
-            except errors.NotFound:
-                pg_finished_exam_ids = set()
-        elif scope.role_view == "teacher":
-            pg_exams = await exams_with_result(user_id=student_id, group_id=None)
-            pg_finished_exam_ids = {str(exam.id) for exam in pg_exams}
-        elif scope.role_view == "student" and current_session.user.groups:
-            pg_exams = await exams_with_result(
-                user_id=student_id,
-                group_id=current_session.user.groups[0].id,
-            )
-            pg_finished_exam_ids = {str(exam.id) for exam in pg_exams}
+    pg_finished_exam_ids = await _resolve_pg_finished_exam_ids(
+        scope=scope,
+        student_id=student_id,
+        shared_group_ids=shared_group_ids,
+        student_groups=current_session.user.groups,
+        get_user=get_user,
+        exams_with_result=exams_with_result,
+    )
 
     kpi_config = await get_settings()
     payload = await _run_analytical_query(
@@ -505,4 +548,4 @@ async def get_dashboard_student_detail(
     payload["can_drill_down_full_result"] = bool(
         scope.can_drill_down_full_result and bool(pg_finished_exam_ids)
     )
-    return schemas.DashboardStudentDetailResponse.parse_obj(payload)
+    return _parse_response(schemas.DashboardStudentDetailResponse, payload)

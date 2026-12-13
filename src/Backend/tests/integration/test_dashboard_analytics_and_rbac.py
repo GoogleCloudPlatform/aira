@@ -1082,3 +1082,40 @@ async def test_student_detail_drill_down_gated_by_postgres_finished_result(
     assert pg_body["can_drill_down_full_result"] is True
     assert len(pg_body["exams"]) == 1
     assert pg_body["exams"][0]["has_full_result"] is True
+
+
+@pytest.mark.asyncio
+async def test_dashboard_filter_hardening_reading_level_sort_and_legacy_bounds(
+    unauthenticated_client: AsyncClient,
+    session_factory: SessionFactory,
+) -> None:
+    """Reject unknown reading_level, avoid reflecting bad sort params, bound legacy."""
+    admin, admin_pw = await _create_user_with_scopes(
+        session_factory, ["admin"], name="Hardening Admin"
+    )
+    tok = await _login(unauthenticated_client, admin.email_address, admin_pw)
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    bad_level = await unauthenticated_client.get(
+        "/api/v1/dashboard/overview?reading_level=NotARealLevel", headers=headers
+    )
+    assert bad_level.status_code == 422
+    assert bad_level.json()["code"] == "invalid_dashboard_filter"
+
+    bad_sort = await unauthenticated_client.get(
+        "/api/v1/dashboard/students?sort_by=bad_col_probe", headers=headers
+    )
+    assert bad_sort.status_code == 422
+    assert "bad_col_probe" not in bad_sort.text
+
+    bad_date = await unauthenticated_client.get(
+        "/api/v1/dashboard/overview?end_date=9999-12-31", headers=headers
+    )
+    assert bad_date.status_code == 422
+
+    bad_legacy = await unauthenticated_client.get(
+        "/api/v1/users/dashboard"
+        "?exam_start_date=2025-12-01T00:00:00Z&exam_end_date=2025-01-01T00:00:00Z",
+        headers=headers,
+    )
+    assert bad_legacy.status_code == 422

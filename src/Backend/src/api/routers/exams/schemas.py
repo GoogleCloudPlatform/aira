@@ -215,7 +215,9 @@ class QuestionPost(pydantic.BaseModel):
     """
 
     url: pydantic.AnyHttpUrl | None = None
-    answers: list[str] | None = None
+    answers: list[pydantic.constr(max_length=1000)] | None = pydantic.Field(  # type: ignore[valid-type]
+        default=None, max_items=20
+    )
 
 
 @dataclasses.dataclass
