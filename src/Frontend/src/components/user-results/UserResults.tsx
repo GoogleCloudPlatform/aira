@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { isEmpty } from "lodash";
@@ -15,7 +16,7 @@ import SkeletonResults from "../skeletons/SkeletonResults";
 import { CATEGORY_USER_EXAMS, CATEGORY_USERS } from "@/constants";
 import { useAuth } from "@/context/auth";
 import { useRBAC } from "@/context/rbac";
-import { SCOPE_USER, SCOPE_USER_IMPERSONATE } from "@/constants/rbac";
+import { SCOPE_ADMIN, SCOPE_USER } from "@/constants/rbac";
 import UserResultsEmptyState from "./UserResultsEmptyState";
 
 type TUserResults = {
@@ -26,8 +27,10 @@ const UserResults : React.FC<TUserResults> = ({ user_id }) => {
     const [mounted, setMounted] = useState<boolean>(false);
     const [exam, setExam] = useState<IExam>();
     const [options, setOptions] = useState<IExam[]>([]);
-    const { user } = useAuth()
-    const { hasScopePermission } = useRBAC()
+    const { user } = useAuth();
+    const { hasScopePermission } = useRBAC();
+    const searchParams = useSearchParams();
+    const requestedExamId = searchParams.get('exam_id');
 
     const queryClient = useQueryClient();
     const t = useTranslations();
@@ -40,22 +43,26 @@ const UserResults : React.FC<TUserResults> = ({ user_id }) => {
         enabled: mounted
     });
 
-    const { data: userData, isLoading: isLoadingUser } = useQuery({
-        queryKey: [CATEGORY_USERS], 
-        queryFn: () => getUserById(user_id), 
-        retryOnMount: false, retry: false,
-        enabled: mounted && hasScopePermission([SCOPE_USER_IMPERSONATE]) ? true : false
+    const { data: userData } = useQuery({
+        queryKey: [CATEGORY_USERS, user_id],
+        queryFn: () => getUserById(user_id),
+        retryOnMount: false,
+        retry: false,
+        enabled: mounted && hasScopePermission([SCOPE_ADMIN])
     });
 
     useEffect(() => {
         if (error) toast.warn(t('toast.errors.loading.error_loading_user_exams'));
         if (data) {
             if (Array.isArray(data) && !isEmpty(data)) {
-                setExam(data[0]);
+                const preselected = requestedExamId
+                    ? data.find((item: IExam) => item.id === requestedExamId)
+                    : undefined;
+                setExam(preselected ?? data[0]);
                 setOptions(data);
             }
         }
-    }, [data, t, error]);
+    }, [data, t, error, requestedExamId]);
 
     useEffect(() => {
         if (mounted) {
@@ -86,7 +93,7 @@ const UserResults : React.FC<TUserResults> = ({ user_id }) => {
         <div className="w-full">
             <div className="flex flex-col gap-5 justify-between">
                 <div className='w-full sm:w-80'>
-                    <Select onValueChange={handleSelectExam}>
+                    <Select value={exam?.id || ""} onValueChange={handleSelectExam}>
                         <SelectTrigger className="text-black dark:text-white">
                             <SelectValue placeholder={exam?.name} />
                         </SelectTrigger>

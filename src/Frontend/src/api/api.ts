@@ -28,13 +28,15 @@ interface IRetryableRequestConfig extends InternalAxiosRequestConfig {
 }
 
 const remakeRequest = async (config: IRetryableRequestConfig): Promise<AxiosResponse | null> => {
-    const { method, url, data, params, headers } = config;
+    const { method, url, data, params, headers, responseType, paramsSerializer } = config;
 
     if (!method || !url) return null;
 
     const retryOptions: Partial<IRetryableRequestConfig> = {
         params,
         headers,
+        responseType,
+        paramsSerializer,
         _retry: true,
     };
 
@@ -87,7 +89,21 @@ api.interceptors.response.use(
 
         if (!error.response || !error.response.data) return Promise.reject(error);
 
-        const { data, config } = error.response;
+        const { config } = error.response;
+        let data: any = error.response.data;
+        const contentType = String(
+            error.response.headers?.['content-type'] ??
+            error.response.headers?.['Content-Type'] ??
+            ''
+        ).toLowerCase();
+        if (typeof data === 'string' && contentType.includes('application/json')) {
+            try {
+                data = JSON.parse(data);
+                error.response.data = data;
+            } catch {
+                // Keep raw text payload if JSON parsing fails
+            }
+        }
         const status = error.response?.status || 500;
 
         if ((data as IErrorResponse).detail) {

@@ -22,5 +22,6 @@ export const getMessages = async (locale : Locale) => {
         ...(await import(`./languages/${locale}/toast.json`)).default,
         ...(await import(`./languages/${locale}/results.json`)).default,
         ...(await import(`./languages/${locale}/reference-materials.json`)).default,
+        ...(await import(`./languages/${locale}/dashboard.json`)).default,
     }
 }

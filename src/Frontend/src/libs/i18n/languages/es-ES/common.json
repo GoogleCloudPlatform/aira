@@ -76,7 +76,8 @@
             "upload_tutorial": "Subir Tutorial(es)",
             "knowledge_base": "Base de Conocimientos",
             "pedagogical_rubrics": "Rúbricas Pedagógicas",
-            "reference_materials": "Materiales de Referencia"
+            "reference_materials": "Materiales de Referencia",
+            "dashboard_settings": "Config. del Panel"
         }
     },
     "pedagogical_rubrics": {

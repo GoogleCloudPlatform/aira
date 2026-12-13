@@ -1,8 +1,9 @@
 export interface IMenuItem {
-    name: string; 
+    name: string;
     label: string;
     icon: string;
     render: boolean;
+    requiredScopes?: Array<string>;
     route: string;
     items?: Array<IMenuItem>;
     highlight?: Array<string>;

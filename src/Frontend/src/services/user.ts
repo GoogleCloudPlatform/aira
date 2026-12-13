@@ -223,9 +223,12 @@ export async function getExamsByUserId(user_id: string) : Promise<IExamsResponse
 export async function getExamsResultsByUserId(user_id: string) : Promise<Array<IExam>> {
     return new Promise<Array<IExam>>(async (resolve, reject) => {
         try {
-            await api.get(`${ENDPOINT_USERS}/${user_id}/${ENDPOINT_RESULTS}`).then(response => {
-                resolve(response.data);
-            });
+            const response = await api.get(`${ENDPOINT_USERS}/${user_id}/${ENDPOINT_RESULTS}`);
+            if (!response?.data) {
+                resolve([]);
+                return;
+            }
+            resolve(response.data);
         } catch (e) {
             if (process.env.NODE_ENV === 'development') console.error('[PROMISE ERROR]: ' + e);
             reject(null);

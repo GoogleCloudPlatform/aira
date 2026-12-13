@@ -76,7 +76,8 @@
             "upload_tutorial": "Upload Tutorial(s)",
             "knowledge_base": "Knowledge Base",
             "pedagogical_rubrics": "Pedagogical Rubrics",
-            "reference_materials": "Reference Materials"
+            "reference_materials": "Reference Materials",
+            "dashboard_settings": "Dashboard Settings"
         }
     },
     "pedagogical_rubrics": {

@@ -56,7 +56,10 @@
                 "reference_material_archived": "Material de referência arquivado com sucesso",
                 "reference_material_restored": "Material de referência restaurado com sucesso",
                 "reference_material_deleted": "Material de referência excluído com sucesso",
-                "reference_material_retried": "Reprocessamento do material de referência iniciado"
+                "reference_material_retried": "Reprocessamento do material de referência iniciado",
+                "dashboard_settings_updated": "Configurações de KPI do painel salvas com sucesso",
+                "dashboard_settings_reset": "Configurações de KPI restauradas para os padrões",
+                "dashboard_sync_completed": "Reconciliação analítica concluída com sucesso"
             }
         },
         "errors": {
@@ -84,7 +87,9 @@
                 "error_loading_users": "Erro ao carregar usuários",
                 "error_loading_exams": "Erro ao carregar Avaliações",
                 "error_loading_looker": "Erro ao carregar Looker",
-                "error_loading_user_exams": "Erro ao carregar Avaliações do usuário"
+                "error_loading_user_exams": "Erro ao carregar Avaliações do usuário",
+                "error_loading_dashboard": "Não foi possível carregar os dados do painel",
+                "error_exporting_dashboard": "Não foi possível exportar o CSV do painel"
             },
             "form": {
                 "email_or_password_invalid": "E-mail ou senha inválidos",
@@ -166,7 +171,14 @@
                 "reference_material_upload_failed": "Não foi possível enviar o material de referência. Tente novamente.",
                 "reference_material_unsupported_format": "Formato de arquivo não suportado. Escolha um documento, PDF, imagem, áudio ou vídeo válido.",
                 "reference_material_too_large": "O arquivo selecionado excede o tamanho máximo permitido para este formato.",
-                "reference_material_extraction_error": "Não foi possível extrair texto do arquivo enviado. Verifique o arquivo ou substitua-o."
+                "reference_material_extraction_error": "Não foi possível extrair texto do arquivo enviado. Verifique o arquivo ou substitua-o.",
+                "dashboard_settings_update_failed": "Não foi possível salvar as configurações de KPI. Verifique os valores e tente novamente.",
+                "dashboard_settings_reset_failed": "Não foi possível restaurar as configurações de KPI. Tente novamente.",
+                "dashboard_sync_failed": "Não foi possível reconciliar os dados analíticos. Tente novamente.",
+                "dashboard_sync_in_progress": "Uma sincronização analítica já está em andamento. Aguarde a conclusão.",
+                "dashboard_sync_cooldown": "A sincronização analítica acabou de ser concluída. Aguarde um minuto antes de executar novamente.",
+                "dashboard_threshold_range": "Os limites devem ser números inteiros entre 0 e 100.",
+                "dashboard_intervention_lt_target": "O limite de alerta deve ser menor que a meta."
             },
             "exam": {
                 "error_record": "Não foi possível gravar",

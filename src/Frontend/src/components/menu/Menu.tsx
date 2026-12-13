@@ -35,35 +35,40 @@ const Menu: React.FC = () => {
             name: 'home',
             icon: ICON_HOME,
             label: 'home',
-            render: hasScopePermission([SCOPE_DASHBOARD_VIEWER, SCOPE_ADMIN, SCOPE_USER]),
+            render: true,
+            requiredScopes: [SCOPE_DASHBOARD_VIEWER, SCOPE_ADMIN, SCOPE_USER],
             route: '/home'
         },
         {
             name: 'reports',
             icon: ICON_PRESENTATION_CHART_BAR,
             label: 'reports',
-            render: hasScopePermission([SCOPE_DASHBOARD_VIEWER, SCOPE_ADMIN, SCOPE_EXAM_LIST]),
+            render: true,
+            requiredScopes: [SCOPE_DASHBOARD_VIEWER, SCOPE_ADMIN, SCOPE_EXAM_LIST, SCOPE_USER],
             route: '/reports/dashboard',
         },
         {
             name: 'exams',
             icon: ICON_DOCUMENT_TEXT,
             label: 'exams',
-            render: hasScopePermission([SCOPE_USER]),
+            render: true,
+            requiredScopes: [SCOPE_USER],
             route: '/exams',
         },
         {
             name: 'admin',
             icon: ICON_COG,
             label: 'admin',
-            render: hasScopePermission([SCOPE_ADMIN]),
+            render: true,
+            requiredScopes: [SCOPE_ADMIN],
             route: '/admin',
             items: [
                 {
                     name: 'countries',
                     icon: ICON_GLOBE,
                     label: 'countries',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: '/admin/locations/countries',
                     order: 1,
                 },
@@ -71,7 +76,8 @@ const Menu: React.FC = () => {
                     name: 'states',
                     icon: ICON_MAP,
                     label: 'states',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: '/admin/locations/states',
                     order: 2,
                 },
@@ -79,7 +85,8 @@ const Menu: React.FC = () => {
                     name: 'cities',
                     icon: ICON_BUILDING,
                     label: 'cities',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: '/admin/locations/cities',
                     order: 3,
                 },
@@ -87,7 +94,8 @@ const Menu: React.FC = () => {
                     name: 'series',
                     icon: ICON_LIST_ORDERED,
                     label: 'series',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: '/admin/series',
                     order: 4,
                 },
@@ -95,7 +103,8 @@ const Menu: React.FC = () => {
                     name: 'shifts',
                     icon: ICON_CLOCK,
                     label: 'shifts',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: '/admin/shifts',
                     order: 5,
                 },
@@ -103,7 +112,8 @@ const Menu: React.FC = () => {
                     name: 'organizations',
                     icon: ICON_BUILDING_LIBRARY,
                     label: 'organizations',
-                    render: hasScopePermission([SCOPE_ORGANIZATION_LIST, SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ORGANIZATION_LIST, SCOPE_ADMIN],
                     route: '/admin/organizations',
                     order: 6,
                 },
@@ -111,7 +121,8 @@ const Menu: React.FC = () => {
                     name: 'groups',
                     icon: ICON_ACADEMIC_CAP,
                     label: 'groups',
-                    render: hasScopePermission([SCOPE_GROUP_LIST, SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_GROUP_LIST, SCOPE_ADMIN],
                     route: '/admin/groups',
                     order: 7,
                 },
@@ -127,7 +138,8 @@ const Menu: React.FC = () => {
                     name: 'users',
                     icon: ICON_USER_GROUP,
                     label: 'users',
-                    render: hasScopePermission([SCOPE_USER_LIST, SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_USER_LIST, SCOPE_ADMIN],
                     route: '/admin/users',
                     order: 9,
                 },
@@ -135,7 +147,8 @@ const Menu: React.FC = () => {
                     name: 'exams',
                     icon: ICON_DOCUMENT_TEXT,
                     label: 'exams',
-                    render: hasScopePermission([SCOPE_EXAM_LIST, SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_EXAM_LIST, SCOPE_ADMIN],
                     route: '/admin/exams',
                     order: 10,
                 },
@@ -143,7 +156,8 @@ const Menu: React.FC = () => {
                     name: 'knowledge_base',
                     icon: ICON_BOOK_OPEN,
                     label: 'knowledge_base',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: '/admin/knowledge-base',
                     order: 11,
                 },
@@ -151,7 +165,8 @@ const Menu: React.FC = () => {
                     name: 'pedagogical_rubrics',
                     icon: ICON_CLIPBOARD_CHECK,
                     label: 'pedagogical_rubrics',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: '/admin/pedagogical-rubrics',
                     order: 12,
                 },
@@ -159,9 +174,19 @@ const Menu: React.FC = () => {
                     name: 'reference_materials',
                     icon: ICON_LIBRARY,
                     label: 'reference_materials',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: '/admin/reference-materials',
                     order: 13,
+                },
+                {
+                    name: 'dashboard_settings',
+                    icon: ICON_CHART_PIE,
+                    label: 'dashboard_settings',
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
+                    route: '/admin/dashboard-settings',
+                    order: 14,
                 },
             ],
             open: pathname.includes('admin'),
@@ -170,14 +195,16 @@ const Menu: React.FC = () => {
             name: 'groups',
             icon: ICON_ACADEMIC_CAP,
             label: 'groups',
-            render: hasScopePermission([SCOPE_USER_IMPERSONATE]),
+            render: true,
+            requiredScopes: [SCOPE_USER_IMPERSONATE],
             route: '/groups',
         },
         {
             name: 'apply_exams',
             icon: ICON_NOTEPAD_TEXT,
             label: 'apply_exams',
-            render: hasScopePermission([SCOPE_USER_IMPERSONATE]),
+            render: true,
+            requiredScopes: [SCOPE_USER_IMPERSONATE],
             route: '/users/exams',
             highlight: [
                 '^\/users\/[0-9a-f]{8}\-[0-9a-f]{4}\-[0-9a-f]{4}\-[0-9a-f]{4}\-[0-9a-f]{12}\/exams.*$', // this regex captures everything that starts with /users/<uuid>/exams/<anything>
@@ -188,7 +215,8 @@ const Menu: React.FC = () => {
             name: 'results',
             icon: ICON_CLIPBOARD_CHECK,
             label: 'results',
-            render: hasScopePermission([SCOPE_USER_IMPERSONATE, SCOPE_USER]),
+            render: true,
+            requiredScopes: [SCOPE_USER_IMPERSONATE, SCOPE_USER],
             route: '/users/results',
             highlight: [
                 '^\/users\/[0-9a-f]{8}\-[0-9a-f]{4}\-[0-9a-f]{4}\-[0-9a-f]{4}\-[0-9a-f]{12}\/results$', // this regex captures everything that starts with /users/<uuid>/results
@@ -200,7 +228,8 @@ const Menu: React.FC = () => {
             name: 'tutorials',
             icon: ICON_BOOK_OPEN,
             label: 'tutorials',
-            render: hasScopePermission([SCOPE_USER_IMPERSONATE, SCOPE_ADMIN]),
+            render: true,
+            requiredScopes: [SCOPE_USER_IMPERSONATE, SCOPE_ADMIN],
             route: '/tutorials',
             items: [
                 {
@@ -215,7 +244,8 @@ const Menu: React.FC = () => {
                     name: 'educator',
                     icon: ICON_ACADEMIC_CAP,
                     label: 'educators',
-                    render: hasScopePermission([SCOPE_USER_IMPERSONATE, SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_USER_IMPERSONATE, SCOPE_ADMIN],
                     route: `https://storage.googleapis.com/${process.env.NEXT_PUBLIC_TUTORIAL_BUCKET}/tutorial/tutorialprofessor_${locale}.pdf`,
                     order: 2,
                     shouldRedirect: true,
@@ -224,7 +254,8 @@ const Menu: React.FC = () => {
                     name: 'admin',
                     icon: ICON_COG,
                     label: 'admin',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: `https://storage.googleapis.com/${process.env.NEXT_PUBLIC_TUTORIAL_BUCKET}/tutorial/tutorialadministrador_${locale}.pdf`,
                     order: 3,
                     shouldRedirect: true,
@@ -233,7 +264,8 @@ const Menu: React.FC = () => {
                     name: 'upload',
                     icon: ICON_CLOUD_ARROW_UP,
                     label: 'upload_tutorial',
-                    render: hasScopePermission([SCOPE_ADMIN]),
+                    render: true,
+                    requiredScopes: [SCOPE_ADMIN],
                     route: '#upload-tutorial-modal',
                     order: 4,
                 },
@@ -328,8 +360,14 @@ const Menu: React.FC = () => {
 
     if (!mounted) return null;
 
+    const canRenderItem = (item: IMenuItem): boolean => {
+        if (!item.render) return false;
+        if (!item.requiredScopes) return true;
+        return hasScopePermission(item.requiredScopes);
+    };
+
     const renderMenuItem = (menuItem: IMenuItem) => {
-        if (!menuItem.render) return null;
+        if (!canRenderItem(menuItem)) return null;
 
         const shouldHighlight = () => {
             const [_, testPathname] = pathname.split(`/${locale}`);
@@ -418,7 +456,7 @@ const Menu: React.FC = () => {
                     <>
                         <ul className='mt-2 w-full flex flex-col gap-2'>
                             {menuItem.items && menuItem.items.map((item: IMenuItem) => {
-                                if (!item.render) return null;
+                                if (!canRenderItem(item)) return null;
                                 return (
                                     <li
                                         className='w-full'
@@ -440,7 +478,7 @@ const Menu: React.FC = () => {
         <nav className='flex flex-col items-start w-full min-h-full'>
             <ul className='w-full flex flex-col h-full space-y-2'>
                 {menuItems.map((menu: IMenuItem, index: number) => {
-                    if (!menu.render) return null;
+                    if (!canRenderItem(menu)) return null;
 
                     return (
                         <li key={index} className="relative">

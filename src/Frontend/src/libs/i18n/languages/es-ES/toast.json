@@ -56,7 +56,10 @@
           "reference_material_archived": "Material de referencia archivado con éxito",
           "reference_material_restored": "Material de referencia restaurado con éxito",
           "reference_material_deleted": "Material de referencia eliminado con éxito",
-          "reference_material_retried": "Reprocesamiento del material de referencia iniciado"
+          "reference_material_retried": "Reprocesamiento del material de referencia iniciado",
+          "dashboard_settings_updated": "Configuración de KPI del panel guardada con éxito",
+          "dashboard_settings_reset": "Configuración de KPI restaurada a los valores predeterminados",
+          "dashboard_sync_completed": "Reconciliación analítica completada con éxito"
         }
       },
       "errors": {
@@ -84,7 +87,9 @@
           "error_loading_users": "Error al cargar Usuarios",
           "error_loading_exams": "Error al cargar Evaluaciones",
           "error_loading_looker": "Error al cargar Looker",
-          "error_loading_user_exams": "Error al cargar Evaluaciones del usuario"
+          "error_loading_user_exams": "Error al cargar Evaluaciones del usuario",
+          "error_loading_dashboard": "No se pudieron cargar los datos del panel",
+          "error_exporting_dashboard": "No se pudo exportar el CSV del panel"
         },
         "form": {
           "email_or_password_invalid": "Correo o contraseña inválidos",
@@ -166,7 +171,14 @@
           "reference_material_upload_failed": "No se pudo subir el material de referencia. Intente nuevamente.",
           "reference_material_unsupported_format": "Formato de archivo no compatible. Elija un documento, PDF, imagen, audio o video válido.",
           "reference_material_too_large": "El archivo seleccionado supera el tamaño máximo permitido para este formato.",
-          "reference_material_extraction_error": "No se pudo extraer texto del archivo subido. Revise el archivo o reemplácelo."
+          "reference_material_extraction_error": "No se pudo extraer texto del archivo subido. Revise el archivo o reemplácelo.",
+          "dashboard_settings_update_failed": "No se pudo guardar la configuración de KPI. Revise los valores e intente nuevamente.",
+          "dashboard_settings_reset_failed": "No se pudo restaurar la configuración de KPI. Intente nuevamente.",
+          "dashboard_sync_failed": "No se pudieron reconciliar los datos analíticos. Intente nuevamente.",
+          "dashboard_sync_in_progress": "Ya hay una sincronización analítica en curso. Espere a que finalice.",
+          "dashboard_sync_cooldown": "La sincronización analítica acaba de completarse. Espere un minuto antes de ejecutarla de nuevo.",
+          "dashboard_threshold_range": "Los umbrales deben ser números enteros entre 0 y 100.",
+          "dashboard_intervention_lt_target": "El umbral de alerta debe ser menor que la meta."
         },
         "exam": {
           "error_record": "No fue posible grabar",

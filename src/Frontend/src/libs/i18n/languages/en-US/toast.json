@@ -56,7 +56,10 @@
           "reference_material_archived": "Reference material archived successfully",
           "reference_material_restored": "Reference material restored successfully",
           "reference_material_deleted": "Reference material deleted successfully",
-          "reference_material_retried": "Reference material reprocessing started"
+          "reference_material_retried": "Reference material reprocessing started",
+          "dashboard_settings_updated": "Dashboard KPI settings saved successfully",
+          "dashboard_settings_reset": "Dashboard KPI settings restored to defaults",
+          "dashboard_sync_completed": "Analytics reconciliation completed successfully"
         }
       },
       "errors": {
@@ -84,7 +87,9 @@
           "error_loading_users": "Error loading Users",
           "error_loading_exams": "Error loading Exams",
           "error_loading_looker": "Error loading Looker",
-          "error_loading_user_exams": "Error loading User Exams"
+          "error_loading_user_exams": "Error loading User Exams",
+          "error_loading_dashboard": "Could not load dashboard analytics",
+          "error_exporting_dashboard": "Could not export dashboard CSV"
         },
         "form": {
           "email_or_password_invalid": "Invalid email or password",
@@ -166,7 +171,14 @@
           "reference_material_upload_failed": "Could not upload the reference material. Please try again.",
           "reference_material_unsupported_format": "Unsupported file format. Choose a supported document, PDF, image, audio, or video file.",
           "reference_material_too_large": "The selected file exceeds the maximum allowed size for this format.",
-          "reference_material_extraction_error": "Could not extract text from the uploaded file. Check the file or replace it."
+          "reference_material_extraction_error": "Could not extract text from the uploaded file. Check the file or replace it.",
+          "dashboard_settings_update_failed": "Could not save dashboard KPI settings. Check the values and try again.",
+          "dashboard_settings_reset_failed": "Could not reset dashboard KPI settings. Please try again.",
+          "dashboard_sync_failed": "Could not reconcile analytics data. Please try again.",
+          "dashboard_sync_in_progress": "An analytics sync is already running. Please wait until it finishes.",
+          "dashboard_sync_cooldown": "Analytics sync was just completed. Please wait one minute before running again.",
+          "dashboard_threshold_range": "Thresholds must be whole numbers between 0 and 100.",
+          "dashboard_intervention_lt_target": "Intervention alert threshold must be lower than target threshold."
         },
         "exam": {
           "error_record": "Could not record",
