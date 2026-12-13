@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import typing
+import uuid
 
 import pydantic
 
@@ -245,3 +246,114 @@ class DashboardSyncResponse(pydantic.BaseModel):
     synced_rows: int
     skipped_rows: int
     synced_at: datetime.datetime
+
+
+class InterventionPlanGenerateRequest(pydantic.BaseModel):
+    exam_id: uuid.UUID | None = None
+    start_date: datetime.date | None = None
+    end_date: datetime.date | None = None
+    language: str | None = None
+
+    class Config:
+        extra = pydantic.Extra.forbid
+
+
+class InterventionPlanDiagnosticSummary(pydantic.BaseModel):
+    current_caed_tier: str
+    target_caed_tier: str
+    curriculum_reference: str
+    synthesis: str
+    priority_focus: str
+
+
+class InterventionPlanMappedDeficit(pydantic.BaseModel):
+    domain: str
+    severity: str
+    description: str
+    observed_evidence: str
+
+
+class InterventionPlanActivity(pydantic.BaseModel):
+    title: str
+    objective: str
+    steps: list[str]
+    frequency_and_duration: str
+    grouping_format: str
+    grounding_source: str
+    citation_refs: list[str]
+
+
+class InterventionPlanApproach(pydantic.BaseModel):
+    methodology_name: str
+    rationale: str
+    activities: list[InterventionPlanActivity]
+
+
+class InterventionPlanCheckpoint(pydantic.BaseModel):
+    milestone: str
+    observable_indicator: str
+    target_threshold: str
+
+
+class InterventionPlanReassessment(pydantic.BaseModel):
+    recommended_timeframe: str
+    checkpoints: list[InterventionPlanCheckpoint]
+    exit_criteria: str
+
+
+class InterventionPlanReference(pydantic.BaseModel):
+    ref_id: str
+    kb_file_id: str
+    filename: str
+    content_type: str
+    page_number: int | None = None
+    excerpt_locator: str
+    verbatim_quote: str
+    relevance_note: str
+
+
+class InterventionPlanPayload(pydantic.BaseModel):
+    diagnostic_summary: InterventionPlanDiagnosticSummary
+    mapped_deficits: list[InterventionPlanMappedDeficit]
+    pedagogical_approach: InterventionPlanApproach
+    reassessment_criteria: InterventionPlanReassessment
+    references: list[InterventionPlanReference]
+
+
+class InterventionPlanDetail(pydantic.BaseModel):
+    id: uuid.UUID
+    student_id: uuid.UUID
+    language: str
+    kb_grounding_status: str
+    model_name: str
+    filter_snapshot: dict[str, typing.Any]
+    deficit_snapshot: dict[str, typing.Any]
+    plan_payload: InterventionPlanPayload
+    cited_kb_file_ids: list[str]
+    created_at: datetime.datetime
+    completed_at: datetime.datetime | None = None
+    cooldown_remaining_seconds: int = 0
+
+
+class InterventionPlanHistoryItem(pydantic.BaseModel):
+    id: uuid.UUID
+    created_at: datetime.datetime
+    completed_at: datetime.datetime | None = None
+    kb_grounding_status: str
+    language: str
+    model_name: str
+    caed_tier: str | None = None
+    filter_snapshot: dict[str, typing.Any]
+
+
+class InterventionPlanResponse(pydantic.BaseModel):
+    latest_plan: InterventionPlanDetail | None = None
+    history: list[InterventionPlanHistoryItem]
+    filter_mismatch: bool = False
+    cooldown_remaining_seconds: int = 0
+
+
+class EducatorKbFileViewResponse(pydantic.BaseModel):
+    url: str
+    filename: str
+    content_type: str

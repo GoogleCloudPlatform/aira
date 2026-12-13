@@ -28,10 +28,12 @@ from .adapters.sqlalchemy import (
     pedagogical_rubric,
     reference_material,
     dashboard_settings,
+    intervention_plan,
 )
 from .helpers import auth, schemas, session_manager
 from .typings import SessionFactory, Settings
 from .domain.service.analytics_sync import AnalyticsSyncService
+from .domain.service.intervention_plan_service import InterventionPlanService
 from .domain.service.knowledge_base_processor import KBProcessorService
 from .domain.service.reference_material_processor import (
     ReferenceMaterialProcessorService,
@@ -183,6 +185,15 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
 
     @injector.provider
     @injector.singleton
+    def provide_get_knowledge_base_file(
+        self, session_factory: SessionFactory
+    ) -> ports.GetKnowledgeBaseFile:
+        return knowledge_base.GetKnowledgeBaseFile(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
     def provide_list_knowledge_base_files(
         self, session_factory: SessionFactory
     ) -> ports.ListKnowledgeBaseFiles:
@@ -259,6 +270,76 @@ class SQLAlchemyModule(injector.Module):  # pylint: disable=too-many-public-meth
             session_factory=session_factory,
             uow_builder=uow_builder,
             analytical=analytical,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_get_latest_intervention_plan(
+        self, session_factory: SessionFactory
+    ) -> ports.GetLatestInterventionPlan:
+        return intervention_plan.GetLatestInterventionPlan(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_get_intervention_plan_by_id(
+        self, session_factory: SessionFactory
+    ) -> ports.GetInterventionPlanById:
+        return intervention_plan.GetInterventionPlanById(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_list_intervention_plans(
+        self, session_factory: SessionFactory
+    ) -> ports.ListInterventionPlans:
+        return intervention_plan.ListInterventionPlans(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_search_kb_chunks(
+        self, session_factory: SessionFactory
+    ) -> ports.SearchKnowledgeBaseChunks:
+        return intervention_plan.SearchKnowledgeBaseChunks(
+            session_factory=session_factory,
+        )
+
+    @injector.provider
+    @injector.singleton
+    def provide_intervention_plan_service(
+        self,
+        uow_builder: ports.UnitOfWorkBuilder,
+        settings: Settings,
+        analytical: ports.AnalyticalResult,
+        get_dashboard_settings: ports.GetDashboardSettings,
+        get_platform_language: ports.GetPlatformLanguage,
+        get_pedagogical_rubric: ports.GetPedagogicalRubric,
+        get_kb_file: ports.GetKnowledgeBaseFile,
+        search_kb_chunks: ports.SearchKnowledgeBaseChunks,
+        get_latest_plan: ports.GetLatestInterventionPlan,
+        get_plan_by_id: ports.GetInterventionPlanById,
+        list_plans: ports.ListInterventionPlans,
+        gen_ai: ports.GenAI,
+        storage_factory: ports.StorageFactory,
+    ) -> InterventionPlanService:
+        return InterventionPlanService(
+            uow_builder=uow_builder,
+            settings=settings,
+            analytical=analytical,
+            get_dashboard_settings=get_dashboard_settings,
+            get_platform_language=get_platform_language,
+            get_pedagogical_rubric=get_pedagogical_rubric,
+            get_kb_file=get_kb_file,
+            search_kb_chunks=search_kb_chunks,
+            get_latest_plan=get_latest_plan,
+            get_plan_by_id=get_plan_by_id,
+            list_plans=list_plans,
+            gen_ai=gen_ai,
+            storage_factory=storage_factory,
         )
 
     @injector.provider

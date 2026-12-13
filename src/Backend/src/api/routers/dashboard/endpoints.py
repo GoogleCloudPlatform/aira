@@ -16,7 +16,9 @@ from fastapi.responses import StreamingResponse
 
 from api import dependencies, errors, helpers, models, ports
 from api.domain import dashboard as dashboard_domain
+from api.domain.pedagogical_rubrics import SupportedLanguage
 from api.domain.service.analytics_sync import AnalyticsSyncService
+from api.domain.service.intervention_plan_service import InterventionPlanService
 from api.helpers import auth
 from api.helpers import data as data_helpers
 from api.helpers import session_manager as sess_mg
@@ -61,6 +63,92 @@ def parse_dashboard_filters(
         end_date=end_date,
         q=q,
     )
+
+
+def parse_intervention_plan_filters(
+    exam_id: uuid.UUID | None = fastapi.Query(default=None),
+    start_date: datetime.date | None = fastapi.Query(default=None),
+    end_date: datetime.date | None = fastapi.Query(default=None),
+) -> dashboard_domain.DashboardFilters:
+    """Narrow filter dependency for intervention plans (never mutates RBAC)."""
+    return dashboard_domain.validate_filters(
+        exam_id=exam_id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+
+def _serialize_intervention_plan(
+    plan: models.StudentInterventionPlan,
+    *,
+    cooldown_remaining_seconds: int = 0,
+) -> schemas.InterventionPlanDetail:
+    return schemas.InterventionPlanDetail(
+        id=plan.id,
+        student_id=plan.student_id,
+        language=plan.language,
+        kb_grounding_status=plan.kb_grounding_status,
+        model_name=plan.model_name,
+        filter_snapshot=dict(plan.filter_snapshot or {}),
+        deficit_snapshot=dict(plan.deficit_snapshot or {}),
+        plan_payload=schemas.InterventionPlanPayload.parse_obj(
+            plan.plan_payload or {}
+        ),
+        cited_kb_file_ids=list(plan.cited_kb_file_ids or []),
+        created_at=plan.created_at,
+        completed_at=plan.completed_at,
+        cooldown_remaining_seconds=cooldown_remaining_seconds,
+    )
+
+
+def _serialize_intervention_history_item(
+    plan: models.StudentInterventionPlan,
+) -> schemas.InterventionPlanHistoryItem:
+    deficit = plan.deficit_snapshot or {}
+    return schemas.InterventionPlanHistoryItem(
+        id=plan.id,
+        created_at=plan.created_at,
+        completed_at=plan.completed_at,
+        kb_grounding_status=plan.kb_grounding_status,
+        language=plan.language,
+        model_name=plan.model_name,
+        caed_tier=str(deficit["caed_tier"]) if deficit.get("caed_tier") else None,
+        filter_snapshot=dict(plan.filter_snapshot or {}),
+    )
+
+
+async def _authorize_educator_for_student(
+    *,
+    session_manager: sess_mg.SessionManager,
+    filters: dashboard_domain.DashboardFilters,
+    student_id: uuid.UUID,
+    get_user: ports.GetUser,
+) -> tuple[models.Session, dashboard_domain.DashboardAccessScope]:
+    """Authorize Admin or scoped Teacher for student_id (fail-closed 403)."""
+    current_session, scope = await _resolve_live_scope(
+        session_manager, filters, educator_only=True
+    )
+    if scope.role_view == "teacher":
+        if scope.is_empty:
+            raise errors.Forbidden()
+        try:
+            target_user = await get_user(user_id=student_id)
+        except errors.NotFound as exc:
+            raise errors.Forbidden() from exc
+        target_orgs = {
+            str(org.id) for org in (getattr(target_user, "organizations", None) or [])
+        }
+        target_groups = {
+            str(grp.id) for grp in (getattr(target_user, "groups", None) or [])
+        }
+        allowed_orgs = set(scope.allowed_organizations or [])
+        allowed_groups = set(scope.allowed_groups or [])
+        if (
+            not target_orgs.intersection(allowed_orgs)
+            or not target_groups.intersection(allowed_groups)
+        ):
+            raise errors.Forbidden()
+    return current_session, scope
 
 
 def _serialize_settings(
@@ -435,6 +523,174 @@ async def trigger_dashboard_sync(
         synced_rows=summary.synced_rows,
         skipped_rows=summary.skipped_rows,
         synced_at=summary.synced_at,
+    )
+
+
+@router.get(
+    "/knowledge-base/files/{file_id}/view",
+    dependencies=[
+        fastapi.Security(auth.get_token, scopes=_ALL_DASHBOARD_SCOPES),
+    ],
+    response_model=schemas.EducatorKbFileViewResponse,
+)
+async def get_educator_kb_file_view(
+    response: fastapi.Response,
+    file_id: uuid.UUID = fastapi.Path(...),
+    session_manager: sess_mg.SessionManager = fastapi.Depends(
+        dependencies.get_session_manager
+    ),
+    plan_service: InterventionPlanService = fastapi_injector.Injected(
+        InterventionPlanService
+    ),
+) -> schemas.EducatorKbFileViewResponse:
+    """Return safe V4 GCS download signed URL for a completed KB file (educators)."""
+    await _resolve_live_scope(
+        session_manager,
+        dashboard_domain.DashboardFilters(),
+        educator_only=True,
+    )
+    signed_url, safe_filename, pinned_mime = (
+        await plan_service.get_educator_kb_view_url(file_id)
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return schemas.EducatorKbFileViewResponse(
+        url=signed_url,
+        filename=safe_filename,
+        content_type=pinned_mime,
+    )
+
+
+@router.get(
+    "/students/{student_id}/intervention-plan",
+    dependencies=[
+        fastapi.Security(auth.get_token, scopes=_ALL_DASHBOARD_SCOPES),
+    ],
+    response_model=schemas.InterventionPlanResponse,
+)
+async def get_student_intervention_plan(
+    student_id: uuid.UUID = fastapi.Path(...),
+    filters: dashboard_domain.DashboardFilters = fastapi.Depends(
+        parse_intervention_plan_filters
+    ),
+    history_limit: int = fastapi.Query(default=10, ge=1, le=25),
+    session_manager: sess_mg.SessionManager = fastapi.Depends(
+        dependencies.get_session_manager
+    ),
+    get_user: ports.GetUser = fastapi_injector.Injected(ports.GetUser),
+    plan_service: InterventionPlanService = fastapi_injector.Injected(
+        InterventionPlanService
+    ),
+) -> schemas.InterventionPlanResponse:
+    """Return latest persisted intervention plan + history (zero BigQuery RPC)."""
+    _, scope = await _authorize_educator_for_student(
+        session_manager=session_manager,
+        filters=filters,
+        student_id=student_id,
+        get_user=get_user,
+    )
+    latest, history, filter_mismatch, cooldown_rem = (
+        await plan_service.get_latest_and_history(
+            scope=scope,
+            student_id=student_id,
+            filters=filters,
+            history_limit=history_limit,
+        )
+    )
+    return schemas.InterventionPlanResponse(
+        latest_plan=(
+            _serialize_intervention_plan(
+                latest, cooldown_remaining_seconds=cooldown_rem
+            )
+            if latest is not None
+            else None
+        ),
+        history=[_serialize_intervention_history_item(item) for item in history],
+        filter_mismatch=filter_mismatch,
+        cooldown_remaining_seconds=cooldown_rem,
+    )
+
+
+@router.get(
+    "/students/{student_id}/intervention-plan/{plan_id}",
+    dependencies=[
+        fastapi.Security(auth.get_token, scopes=_ALL_DASHBOARD_SCOPES),
+    ],
+    response_model=schemas.InterventionPlanDetail,
+)
+async def get_student_intervention_plan_by_id(
+    student_id: uuid.UUID = fastapi.Path(...),
+    plan_id: uuid.UUID = fastapi.Path(...),
+    session_manager: sess_mg.SessionManager = fastapi.Depends(
+        dependencies.get_session_manager
+    ),
+    get_user: ports.GetUser = fastapi_injector.Injected(ports.GetUser),
+    plan_service: InterventionPlanService = fastapi_injector.Injected(
+        InterventionPlanService
+    ),
+) -> schemas.InterventionPlanDetail:
+    """Return a specific persisted intervention plan version for a student."""
+    _, scope = await _authorize_educator_for_student(
+        session_manager=session_manager,
+        filters=dashboard_domain.DashboardFilters(),
+        student_id=student_id,
+        get_user=get_user,
+    )
+    plan = await plan_service.get_plan_by_id(
+        scope=scope, student_id=student_id, plan_id=plan_id
+    )
+    return _serialize_intervention_plan(plan)
+
+
+@router.post(
+    "/students/{student_id}/intervention-plan",
+    status_code=fastapi.status.HTTP_201_CREATED,
+    dependencies=[
+        fastapi.Security(auth.get_token, scopes=_ALL_DASHBOARD_SCOPES),
+    ],
+    response_model=schemas.InterventionPlanDetail,
+)
+async def generate_student_intervention_plan(
+    student_id: uuid.UUID = fastapi.Path(...),
+    body: schemas.InterventionPlanGenerateRequest = fastapi.Body(
+        default_factory=schemas.InterventionPlanGenerateRequest
+    ),
+    session_manager: sess_mg.SessionManager = fastapi.Depends(
+        dependencies.get_session_manager
+    ),
+    get_user: ports.GetUser = fastapi_injector.Injected(ports.GetUser),
+    plan_service: InterventionPlanService = fastapi_injector.Injected(
+        InterventionPlanService
+    ),
+) -> schemas.InterventionPlanDetail:
+    """Generate and persist a CAED + KB-grounded pedagogical intervention plan."""
+    filters = dashboard_domain.validate_filters(
+        exam_id=body.exam_id,
+        start_date=body.start_date,
+        end_date=body.end_date,
+    )
+    requested_lang: SupportedLanguage | None = None
+    if body.language is not None:
+        try:
+            requested_lang = SupportedLanguage(body.language.strip())
+        except ValueError as exc:
+            raise errors.InvalidDashboardFilter("Invalid language parameter.") from exc
+
+    current_session, scope = await _authorize_educator_for_student(
+        session_manager=session_manager,
+        filters=filters,
+        student_id=student_id,
+        get_user=get_user,
+    )
+    plan, cooldown_rem = await plan_service.generate_plan(
+        scope=scope,
+        student_id=student_id,
+        actor_user_id=current_session.user_id,
+        filters=filters,
+        requested_language=requested_lang,
+    )
+    return _serialize_intervention_plan(
+        plan, cooldown_remaining_seconds=cooldown_rem
     )
 
 
