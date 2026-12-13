@@ -419,3 +419,136 @@ def test_memory_reference_material_repository_and_uow() -> None:
     repo = memory_rm.ReferenceMaterialRepository()
     builder = memory_uow.UnitOfWorkBuilder(reference_material_repository=repo)
     assert builder.reference_material_repository is repo
+
+
+@pytest.mark.asyncio
+async def test_local_dev_async_processing_and_stale_processing_retry(  # noqa: PLR0915
+    test_app: typing.Any,
+    client: AsyncClient,
+    session_factory: SessionFactory,
+    mock_publisher: typing.Any,
+    mock_gen_ai: typing.Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Local dev without Pub/Sub push runs async extraction in-process and recovers."""
+    from api.domain.service.reference_material_processor import (
+        ReferenceMaterialProcessorService,
+    )
+    from conftest import MockStorage
+
+    blank_pdf = _blank_pdf_bytes(pages=2)
+
+    async def _fake_prefix(
+        self: MockStorage, path: str, max_bytes: int = 8192
+    ) -> bytes:
+        del self, path
+        return blank_pdf[:max_bytes]
+
+    async def _fake_download(self: MockStorage, uri: str, file_name: str) -> str:
+        del self, uri
+        out = f"/tmp/{file_name}"
+        with open(out, "wb") as f:
+            f.write(blank_pdf)
+        return out
+
+    monkeypatch.setattr(MockStorage, "read_blob_prefix", _fake_prefix)
+    monkeypatch.setattr(MockStorage, "download", _fake_download)
+
+    processor: ReferenceMaterialProcessorService = test_app.state.injector.get(
+        ReferenceMaterialProcessorService
+    )
+
+    # 1. On Cloud Run (K_SERVICE set), local processing MUST stay disabled.
+    monkeypatch.setenv("K_SERVICE", "backend")
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    assert processor._should_process_locally() is False
+
+    # 2. Locally (no K_SERVICE, no pubsub SA email), auto-detect enables it.
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    assert processor._should_process_locally() is True
+
+    reg_res = await client.post(
+        "/api/v1/admin/reference-materials/register-upload",
+        json={
+            "title": "Local Scanned PDF",
+            "filename": "local_scan.pdf",
+            "content_type": "application/pdf",
+            "size_bytes": len(blank_pdf),
+        },
+    )
+    assert reg_res.status_code == 201, reg_res.text
+    material_id = reg_res.json()["id"]
+
+    mock_publisher.published.clear()
+    confirm_res = await client.post(
+        f"/api/v1/admin/reference-materials/{material_id}/confirm-upload"
+    )
+    assert confirm_res.status_code == 200, confirm_res.text
+    assert confirm_res.json()["status"] == "processing"
+    # Local execution must not publish ghost jobs to remote Cloud Pub/Sub.
+    assert len(mock_publisher.published) == 0
+
+    await processor.drain_background_tasks()
+
+    detail_res = await client.get(f"/api/v1/admin/reference-materials/{material_id}")
+    assert detail_res.status_code == 200
+    assert detail_res.json()["status"] == "ready"
+    assert "Mocked OCR" in detail_res.json()["extracted_text"]
+
+    # 3. Unexpected exception during local job marks row failed (never stuck).
+    async def _boom_ocr(**_kwargs: typing.Any) -> str:
+        raise RuntimeError("Simulated Vertex AI failure")
+
+    monkeypatch.setattr(mock_gen_ai, "extract_text_from_media", _boom_ocr)
+
+    reg_fail = await client.post(
+        "/api/v1/admin/reference-materials/register-upload",
+        json={
+            "title": "Failing Local OCR",
+            "filename": "fail_scan.pdf",
+            "content_type": "application/pdf",
+            "size_bytes": len(blank_pdf),
+        },
+    )
+    assert reg_fail.status_code == 201
+    fail_id = reg_fail.json()["id"]
+
+    confirm_fail = await client.post(
+        f"/api/v1/admin/reference-materials/{fail_id}/confirm-upload"
+    )
+    assert confirm_fail.status_code == 200
+    await processor.drain_background_tasks()
+
+    failed_detail = await client.get(f"/api/v1/admin/reference-materials/{fail_id}")
+    assert failed_detail.status_code == 200
+    assert failed_detail.json()["status"] == "failed"
+    assert "RuntimeError" in (failed_detail.json()["error_message"] or "")
+
+    # 4. Stale 'processing' material (>2 min old) can be retried; fresh cannot.
+    async with session_factory() as session:
+        row = await session.get(models.ReferenceMaterial, uuid.UUID(fail_id))
+        assert row is not None
+        row.status = models.ReferenceMaterialStatus.PROCESSING.value
+        row.updated_at = datetime.datetime.now(tz=datetime.UTC)
+        await session.commit()
+
+    fresh_retry = await client.post(
+        f"/api/v1/admin/reference-materials/{fail_id}/retry"
+    )
+    assert fresh_retry.status_code == 409
+    assert fresh_retry.json()["code"] == "reference_material_invalid_state"
+
+    async with session_factory() as session:
+        row = await session.get(models.ReferenceMaterial, uuid.UUID(fail_id))
+        assert row is not None
+        row.updated_at = datetime.datetime.now(tz=datetime.UTC) - datetime.timedelta(
+            minutes=5
+        )
+        await session.commit()
+
+    stale_retry = await client.post(
+        f"/api/v1/admin/reference-materials/{fail_id}/retry"
+    )
+    assert stale_retry.status_code == 200, stale_retry.text
+    await processor.drain_background_tasks()
+

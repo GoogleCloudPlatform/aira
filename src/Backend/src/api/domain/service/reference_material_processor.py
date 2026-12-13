@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import datetime
 import logging
 import os
 import re
@@ -17,6 +18,8 @@ from api.domain import reference_materials as rm_domain
 from api.domain.pedagogical_rubrics import SupportedLanguage
 
 logger = logging.getLogger(__name__)
+
+STALE_PROCESSING_RETRY_SECONDS = 120
 
 
 @dataclasses.dataclass
@@ -45,6 +48,55 @@ class ReferenceMaterialProcessorService:
         self._gen_ai = gen_ai
         self._publisher = publisher
         self._get_platform_language = get_platform_language
+        self._background_tasks: set[asyncio.Task[None]] = set()
+
+    def _should_process_locally(self) -> bool:
+        """Return True when async jobs run in-process (local dev, never Cloud Run)."""
+        explicit = (
+            str(self._settings.get("inline_reference_material_processing", ""))
+            .strip()
+            .lower()
+        )
+        if explicit in {"1", "true", "yes"}:
+            return True
+        if explicit in {"0", "false", "no"}:
+            return False
+        if os.environ.get("K_SERVICE"):
+            return False
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return False
+        has_pubsub_oidc = bool(
+            str(self._settings.get("pubsub_service_account_email", "")).strip()
+        )
+        base_url = str(self._settings.get("base_url", "")).strip().lower()
+        is_local_host = (
+            not base_url
+            or "localhost" in base_url
+            or "127.0.0.1" in base_url
+            or "0.0.0.0" in base_url
+        )
+        return (not has_pubsub_oidc) or is_local_host
+
+    async def drain_background_tasks(self) -> None:
+        """Await all currently scheduled local background extraction tasks."""
+        if not self._background_tasks:
+            return
+        tasks = list(self._background_tasks)
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _run_local_background_job(self, material_id: uuid.UUID) -> None:
+        try:
+            await self.process_material(material_id)
+        except Exception as exc:
+            logger.exception(
+                "Local background extraction failed for reference material %s (%s).",
+                material_id,
+                type(exc).__name__,
+            )
+            await self._mark_failed(
+                material_id,
+                f"Processing failed locally ({type(exc).__name__}).",
+            )
 
     async def _resolve_language(self) -> SupportedLanguage:
         try:
@@ -56,19 +108,21 @@ class ReferenceMaterialProcessorService:
             return SupportedLanguage.PT_BR
 
     async def _publish_async_job(self, material_id: uuid.UUID) -> None:
+        if self._should_process_locally():
+            logger.info(
+                "Scheduling ReferenceMaterial %s extraction in local background task.",
+                material_id,
+            )
+            task = asyncio.create_task(self._run_local_background_job(material_id))
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+            return
         topic_name = self._settings.get("kb_processing_topic", "kb_processing_topic")
         message = ReferenceMaterialProcessingMessage(
             job_type="reference_material",
             material_id=str(material_id),
         )
         await self._publisher.publish(message=message, topic=topic_name)
-        inline_flag = (
-            str(self._settings.get("inline_reference_material_processing", ""))
-            .strip()
-            .lower()
-        )
-        if inline_flag in {"1", "true", "yes"}:
-            await self.process_material(material_id)
 
     async def _mark_failed(
         self, material_id: uuid.UUID, message: str
@@ -180,8 +234,8 @@ class ReferenceMaterialProcessorService:
                 raw_bytes = file_obj.read()
 
             if content_type == "application/pdf":
-                extracted_text, page_count = rm_domain.inspect_and_extract_pdf_text(
-                    raw_bytes
+                extracted_text, page_count = await asyncio.to_thread(
+                    rm_domain.inspect_and_extract_pdf_text, raw_bytes
                 )
                 if rm_domain.needs_pdf_ocr(extracted_text):
                     if page_count > rm_domain.OCR_PDF_MAX_PAGES:
@@ -325,10 +379,14 @@ class ReferenceMaterialProcessorService:
         if content_type == "application/pdf":
             with open(local_path, "rb") as file_obj:
                 raw_bytes = file_obj.read()
-            text_layer, _ = rm_domain.inspect_and_extract_pdf_text(raw_bytes)
+            text_layer, _ = await asyncio.to_thread(
+                rm_domain.inspect_and_extract_pdf_text, raw_bytes
+            )
             if not rm_domain.needs_pdf_ocr(text_layer):
                 return text_layer
-            batches = rm_domain.split_pdf_into_ocr_batches(raw_bytes)
+            batches = await asyncio.to_thread(
+                rm_domain.split_pdf_into_ocr_batches, raw_bytes
+            )
             batch_texts: list[str] = []
             for batch in batches:
                 batch_text = await self._gen_ai.extract_text_from_media(
@@ -437,9 +495,22 @@ class ReferenceMaterialProcessorService:
                 raise errors.ReferenceMaterialInvalidState(
                     "Only file-backed materials can be retried."
                 )
-            if mat.status != models.ReferenceMaterialStatus.FAILED.value:
+            is_stale_processing = False
+            if mat.status == models.ReferenceMaterialStatus.PROCESSING.value:
+                updated_at = mat.updated_at
+                if updated_at.tzinfo is None:
+                    updated_at = updated_at.replace(tzinfo=datetime.UTC)
+                age_sec = (
+                    datetime.datetime.now(tz=datetime.UTC) - updated_at
+                ).total_seconds()
+                is_stale_processing = age_sec >= STALE_PROCESSING_RETRY_SECONDS
+
+            if (
+                mat.status != models.ReferenceMaterialStatus.FAILED.value
+                and not is_stale_processing
+            ):
                 raise errors.ReferenceMaterialInvalidState(
-                    "Only failed materials can be retried."
+                    "Only failed or stale processing materials can be retried."
                 )
             is_locked = (
                 await uow.reference_material_repository.has_started_referencing_exam(

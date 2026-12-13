@@ -75,6 +75,17 @@ import { Textarea } from "@/components/ui/textarea";
 import Loading from "@/components/loading/Loading";
 
 const PAGE_SIZE = 10;
+const STALE_PROCESSING_MS = 2 * 60 * 1000;
+
+const canRetryMaterial = (item: IReferenceMaterialListItem): boolean => {
+    if (item.source_type !== "file") return false;
+    if (item.status === "failed") return true;
+    if (item.status === "processing" && item.updated_at) {
+        const updatedAtMs = Date.parse(item.updated_at);
+        return Number.isFinite(updatedAtMs) && Date.now() - updatedAtMs >= STALE_PROCESSING_MS;
+    }
+    return false;
+};
 
 const isSilent404Error = (error: unknown): boolean =>
     !axios.isAxiosError(error) &&
@@ -642,8 +653,7 @@ const ReferenceMaterials: React.FC = () => {
                                                         <ExternalLink className="h-4 w-4" />
                                                     </Button>
                                                 )}
-                                                {item.status === "failed" &&
-                                                    item.source_type === "file" && (
+                                                {canRetryMaterial(item) && (
                                                     <Button
                                                         type="button"
                                                         variant="ghost"
@@ -988,8 +998,7 @@ const ReferenceMaterials: React.FC = () => {
                                             {t("reference_materials.view_original")}
                                         </Button>
                                     )}
-                                    {detailData.status === "failed" &&
-                                        detailData.source_type === "file" && (
+                                    {canRetryMaterial(detailData) && (
                                         <Button
                                             type="button"
                                             variant="outline"
