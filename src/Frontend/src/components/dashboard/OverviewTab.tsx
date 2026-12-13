@@ -23,7 +23,7 @@ const LEVEL_BAR_COLORS: Record<string, string> = {
     'Pré-leitor 3': 'bg-amber-500 dark:bg-amber-400',
     'Pré-leitor 4': 'bg-yellow-500 dark:bg-yellow-400',
     'Leitor Iniciante': 'bg-sky-500 dark:bg-sky-400',
-    'Fluente': 'bg-emerald-500 dark:bg-emerald-400',
+    'Leitor Fluente': 'bg-emerald-500 dark:bg-emerald-400',
     'Sem Classificação': 'bg-slate-400 dark:bg-slate-600',
 };
 

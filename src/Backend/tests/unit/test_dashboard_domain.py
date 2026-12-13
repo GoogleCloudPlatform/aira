@@ -236,3 +236,86 @@ def test_build_base_cte_sql_is_parameterized_and_deduplicated() -> None:
     assert "search_q_param" in param_names
     assert "start_ts_param" in param_names
     assert "end_ts_param" in param_names
+    assert "# noqa" not in sql
+
+
+@pytest.mark.asyncio
+async def test_bigquery_adapter_emits_valid_googlesql_without_distinct_struct() -> None:
+    """Guard against BigQuery 400: ARRAY_AGG(DISTINCT STRUCT(...)) is invalid SQL."""
+    import re
+    from unittest import mock
+
+    from api.adapters.google.bigquery import BigQuery
+
+    captured_sql: list[str] = []
+
+    class _FakeJob:
+        def result(self, timeout: float | None = None) -> list[dict[str, object]]:
+            _ = timeout
+            return []
+
+    class _FakeClient:
+        def query(self, sql: str, job_config: object = None) -> _FakeJob:
+            _ = job_config
+            captured_sql.append(sql)
+            return _FakeJob()
+
+    with mock.patch(
+        "api.adapters.google.bigquery.bigquery.Client", return_value=_FakeClient()
+    ):
+        adapter = BigQuery(
+            project_id="proj-1",
+            dataset="dataset_lia",
+            table_name="student_results",
+            creds_path="",
+        )
+    adapter._schema_ensured = True
+
+    cfg = dashboard_domain.default_kpi_config()
+    admin_scope = dashboard_domain.DashboardAccessScope(
+        role_view="admin",
+        allowed_organizations=None,
+        allowed_groups=None,
+        student_uuid=None,
+        is_empty=False,
+    )
+    filters = dashboard_domain.DashboardFilters()
+
+    await adapter.get_dashboard_overview(admin_scope, filters, cfg)
+    await adapter.list_dashboard_students(
+        admin_scope,
+        filters,
+        cfg,
+        page=1,
+        page_size=20,
+        sort_by="latest_activity",
+        sort_dir="desc",
+    )
+    await adapter.get_dashboard_student_detail(
+        admin_scope, str(uuid.uuid4()), filters, cfg
+    )
+    await adapter.get_dashboard_exams_cohorts(admin_scope, filters)
+    await adapter.get_existing_sync_fingerprints()
+
+    assert len(captured_sql) >= 10
+    forbidden_distinct_struct = re.compile(
+        r"ARRAY_AGG\s*\(\s*DISTINCT\s+STRUCT", re.IGNORECASE
+    )
+    for sql in captured_sql:
+        assert not forbidden_distinct_struct.search(sql), (
+            f"Invalid BigQuery SQL detected (DISTINCT on STRUCT): {sql}"
+        )
+        assert "# noqa" not in sql
+
+    # Empty RBAC scope must short-circuit with zero BigQuery queries
+    captured_sql.clear()
+    empty_scope = dashboard_domain.DashboardAccessScope(
+        role_view="teacher",
+        allowed_organizations=[],
+        allowed_groups=[],
+        student_uuid=None,
+        is_empty=True,
+    )
+    empty_overview = await adapter.get_dashboard_overview(empty_scope, filters, cfg)
+    assert empty_overview["kpis"]["students_assessed"] == 0
+    assert captured_sql == []

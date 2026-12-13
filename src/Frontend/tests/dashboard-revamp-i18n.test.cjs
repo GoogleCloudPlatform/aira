@@ -265,3 +265,42 @@ test("Modular Educator and Student dashboard components satisfy UX, Query v5, RB
     assert.match(drawerSrc, /exam_status\s*===\s*['"]finished['"]/);
     assert.match(drawerSrc, /can_drill_down_full_result/);
 });
+
+test("Frontend reading levels match exact Backend UserRating enum values including 'Leitor Fluente'", () => {
+    const canonicalLevels = [
+        "Pré-leitor 1",
+        "Pré-leitor 2",
+        "Pré-leitor 3",
+        "Pré-leitor 4",
+        "Leitor Iniciante",
+        "Leitor Fluente",
+        "Sem Classificação",
+    ];
+    const ifaceSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "interfaces", "dashboard.ts"),
+        "utf8"
+    );
+    for (const level of canonicalLevels) {
+        assert.ok(
+            ifaceSrc.includes(`'${level}'`),
+            `interfaces/dashboard.ts missing canonical level '${level}'`
+        );
+    }
+    for (const locale of LOCALES) {
+        const dash = require(path.join(i18nRoot, locale, "dashboard.json"));
+        for (const level of canonicalLevels) {
+            const val = readNested(dash, `dashboard.reading_levels.${level}`);
+            assert.equal(
+                typeof val,
+                "string",
+                `${locale}/dashboard.json missing dashboard.reading_levels.${level}`
+            );
+            assert.ok(val.trim().length > 0);
+        }
+    }
+    const ladderSrc = fs.readFileSync(
+        path.join(frontendRoot, "src", "components", "dashboard", "ReadingLevelLadder.tsx"),
+        "utf8"
+    );
+    assert.match(ladderSrc, /'Leitor Fluente'/, "ReadingLevelLadder must use 'Leitor Fluente'");
+});

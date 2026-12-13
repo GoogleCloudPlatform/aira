@@ -228,6 +228,6 @@ export const CANONICAL_READING_LEVELS: readonly string[] = [
     'Pré-leitor 3',
     'Pré-leitor 4',
     'Leitor Iniciante',
-    'Fluente',
+    'Leitor Fluente',
     'Sem Classificação',
 ] as const;

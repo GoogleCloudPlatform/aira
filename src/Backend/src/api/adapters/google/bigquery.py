@@ -311,6 +311,10 @@ class BigQuery(ports.AnalyticalResult):
         filters: dashboard_domain.DashboardFilters,
         kpi_config: dashboard_domain.DashboardKpiConfig,
     ) -> dict[str, typing.Any]:
+        if scope.is_empty:
+            return dashboard_domain.compute_overview_from_rows(
+                [], scope, filters, kpi_config
+            )
         cte_sql, params = dashboard_domain.build_deduped_base_cte(
             self._table_expr(), scope, filters
         )
@@ -453,31 +457,48 @@ class BigQuery(ports.AnalyticalResult):
         """
         )
         # 5. Filter options (RBAC-scoped without dropdown filters)
+        # BigQuery does not allow DISTINCT on STRUCT inside ARRAY_AGG, so we
+        # deduplicate each entity by UUID via GROUP BY inside ARRAY(SELECT AS STRUCT).
         options_sql = (
             opt_cte_sql
             + """
         SELECT
-            ARRAY_AGG(
-                DISTINCT STRUCT(school_uuid AS id, school_name AS name)
-                IGNORE NULLS
+            ARRAY(
+                SELECT AS STRUCT
+                    school_uuid AS id,
+                    ANY_VALUE(school_name) AS name
+                FROM enriched
+                WHERE school_uuid IS NOT NULL
+                GROUP BY school_uuid
             ) AS schools,
-            ARRAY_AGG(
-                DISTINCT STRUCT(
+            ARRAY(
+                SELECT AS STRUCT
                     class_uuid AS id,
-                    class_name AS name,
-                    class_grade AS grade,
-                    school_uuid AS school_id
-                )
-                IGNORE NULLS
+                    ANY_VALUE(class_name) AS name,
+                    ANY_VALUE(class_grade) AS grade,
+                    ANY_VALUE(school_uuid) AS school_id
+                FROM enriched
+                WHERE class_uuid IS NOT NULL
+                GROUP BY class_uuid
             ) AS classes,
-            ARRAY_AGG(DISTINCT class_grade IGNORE NULLS) AS grades,
-            ARRAY_AGG(
-                DISTINCT STRUCT(exam_uuid AS id, exam_name AS name)
-                IGNORE NULLS
+            ARRAY(
+                SELECT DISTINCT class_grade
+                FROM enriched
+                WHERE class_grade IS NOT NULL
+            ) AS grades,
+            ARRAY(
+                SELECT AS STRUCT
+                    exam_uuid AS id,
+                    ANY_VALUE(exam_name) AS name
+                FROM enriched
+                WHERE exam_uuid IS NOT NULL
+                GROUP BY exam_uuid
             ) AS exams,
-            (SELECT ARRAY_AGG(DISTINCT latest_rating IGNORE NULLS)
-             FROM student_scores) AS reading_levels
-        FROM enriched
+            ARRAY(
+                SELECT DISTINCT latest_rating
+                FROM student_scores
+                WHERE latest_rating IS NOT NULL
+            ) AS reading_levels
         """
         )
 
@@ -682,6 +703,17 @@ class BigQuery(ports.AnalyticalResult):
         sort_by: str,
         sort_dir: str,
     ) -> dict[str, typing.Any]:
+        if scope.is_empty:
+            return dashboard_domain.compute_students_page_from_rows(
+                [],
+                scope,
+                filters,
+                kpi_config,
+                page=page,
+                page_size=page_size,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
+            )
         cte_sql, params = dashboard_domain.build_deduped_base_cte(
             self._table_expr(), scope, filters
         )
@@ -758,6 +790,10 @@ class BigQuery(ports.AnalyticalResult):
         filters: dashboard_domain.DashboardFilters,
         kpi_config: dashboard_domain.DashboardKpiConfig,
     ) -> dict[str, typing.Any]:
+        if scope.is_empty:
+            return dashboard_domain.compute_student_detail_from_rows(
+                [], scope, student_uuid, filters, kpi_config
+            )
         student_only_scope = dashboard_domain.DashboardAccessScope(
             role_view=scope.role_view,
             allowed_organizations=scope.allowed_organizations,
@@ -824,6 +860,8 @@ class BigQuery(ports.AnalyticalResult):
         scope: dashboard_domain.DashboardAccessScope,
         filters: dashboard_domain.DashboardFilters,
     ) -> dict[str, typing.Any]:
+        if scope.is_empty:
+            return dashboard_domain.compute_exams_cohorts_from_rows([], scope, filters)
         cte_sql, params = dashboard_domain.build_deduped_base_cte(
             self._table_expr(), scope, filters
         )

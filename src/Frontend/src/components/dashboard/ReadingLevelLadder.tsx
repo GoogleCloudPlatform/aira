@@ -11,7 +11,7 @@ const LADDER_STAGES = [
     'Pré-leitor 3',
     'Pré-leitor 4',
     'Leitor Iniciante',
-    'Fluente',
+    'Leitor Fluente',
 ] as const;
 
 interface ReadingLevelLadderProps {
@@ -24,7 +24,7 @@ const ReadingLevelLadder: React.FC<ReadingLevelLadderProps> = ({ currentLevel })
     const activeIndex = normalized ? LADDER_STAGES.indexOf(normalized as (typeof LADDER_STAGES)[number]) : -1;
 
     const getEncouragement = (): string => {
-        if (normalized === 'Fluente') return t('student_view.encouragement_fluent');
+        if (normalized === 'Leitor Fluente') return t('student_view.encouragement_fluent');
         if (normalized === 'Leitor Iniciante') return t('student_view.encouragement_reader');
         if (activeIndex >= 0) return t('student_view.encouragement_pre_reader');
         return t('student_view.encouragement_default');

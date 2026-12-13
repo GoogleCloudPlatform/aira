@@ -430,7 +430,7 @@ def build_deduped_base_cte(
             )
         )
 
-    cte_sql = f"""  # noqa: E501
+    cte_sql = f"""
 WITH deduped_raw AS (
     SELECT
         school_uuid,

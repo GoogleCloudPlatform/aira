@@ -765,7 +765,7 @@ async def test_dashboard_v2_rbac_isolation_filters_and_csv_export(  # noqa: PLR0
                 "response_words": ["casa", "bola"],
                 "response_amount_hits": 2,
                 "response_timestamp": now,
-                "user_rating": "Fluente",
+                "user_rating": "Leitor Fluente",
                 "result_uuid": str(uuid.uuid4()),
                 "question_type": "words",
                 "question_name": "School B Q1",
